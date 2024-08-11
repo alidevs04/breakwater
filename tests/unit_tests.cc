@@ -9,6 +9,13 @@ namespace {
 
 
 int failures = 0;
+
+void expect(const bool condition, const std::string& message) {
+  if (!condition) {
+    std::cerr << "FAIL: " << message << '\n';
+    ++failures;
+  }
+}
 }  // namespace
 
 int main() {
