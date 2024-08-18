@@ -16,6 +16,11 @@ void expect(const bool condition, const std::string& message) {
     ++failures;
   }
 }
+
+template <typename T>
+void expect(const breakwater::Result<T>& result, const std::string& message) {
+  expect(result.has_value(), message);
+}
 }  // namespace
 
 int main() {
