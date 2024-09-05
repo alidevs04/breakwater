@@ -38,11 +38,23 @@ void test_timestamps() {
   expect(!breakwater::Timestamp::parse("2023-02-29T00:00:00Z"), "invalid leap day fails");
   expect(!breakwater::Timestamp::parse("2026-01-01 00:00:00"), "timezone is mandatory");
 }
+
+void test_numbers_and_coordinates() {
+  const auto integer = breakwater::parse_integer("42", 0, 100, "turns");
+  expect(integer && integer.value() == 42, "bounded integer parses");
+  expect(!breakwater::parse_integer("42x", 0, 100, "turns"), "integer consumes all bytes");
+  expect(!breakwater::parse_decimal("nan", 0.0, 10.0, "pressure"), "NaN rejected");
+  const auto origin = breakwater::Coordinate::checked(100.0, 200.0);
+  const auto other = breakwater::Coordinate::checked(103.0, 204.0);
+  expect(origin && other && origin.value().distance_to(other.value()) == 5.0,
+         "coordinate distance uses both dimensions");
+}
 }  // namespace
 
 int main() {
   test_identifiers();
   test_timestamps();
+  test_numbers_and_coordinates();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
