@@ -49,12 +49,29 @@ void test_numbers_and_coordinates() {
   expect(origin && other && origin.value().distance_to(other.value()) == 5.0,
          "coordinate distance uses both dimensions");
 }
+
+void test_evidence() {
+  const auto id = breakwater::EvidenceId::parse("evidence-1");
+  const auto observed = breakwater::Timestamp::parse("2026-06-27T09:00:00Z");
+  expect(id && observed, "evidence fixtures parse");
+  if (!id || !observed) {
+    return;
+  }
+  const breakwater::EvidenceReference evidence{
+      id.value(), "file:///incident/photo.jpg", std::string(64, 'a'), "image/jpeg",
+      observed.value()};
+  expect(evidence.validate().has_value(), "complete evidence validates");
+  auto invalid = evidence;
+  invalid.sha256 = "ABC";
+  expect(!invalid.validate(), "malformed digest fails");
+}
 }  // namespace
 
 int main() {
   test_identifiers();
   test_timestamps();
   test_numbers_and_coordinates();
+  test_evidence();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
