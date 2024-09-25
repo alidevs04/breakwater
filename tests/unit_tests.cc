@@ -1,4 +1,5 @@
 #include "breakwater/core.h"
+#include "breakwater/network.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -64,6 +65,20 @@ void test_evidence() {
   auto invalid = evidence;
   invalid.sha256 = "ABC";
   expect(!invalid.validate(), "malformed digest fails");
+}
+
+std::string network_fixture() {
+  return
+      "BREAKWATER-ASSETS|1\n"
+      "ZONE|central|Central District|140|320|12500\n"
+      "NODE|source-a|central|0|0|100|0|true|false|0\n"
+      "NODE|junction-a|central|100|0|95|12.5|false|true|0\n"
+      "NODE|junction-b|central|200|0|90|8.25|false|false|0\n"
+      "PIPE|main-1|source-a|junction-a|ductile_iron|300|100|120|1998|active|0\n"
+      "PIPE|main-2|junction-a|junction-b|pvc|200|100|140|2012|active|0\n"
+      "VALVE|valve-1|main-1|gate|open|open|true|true|24|2026-01-10T09:00:00Z\n"
+      "VALVE|valve-2|main-2|butterfly|open|open|true|true|12|2026-02-10T09:00:00Z\n"
+      "FACILITY|hospital-1|Regional Hospital|hospital|junction-b|250|true\n";
 }
 }  // namespace
 
