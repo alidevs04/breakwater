@@ -80,6 +80,29 @@ std::string network_fixture() {
       "VALVE|valve-2|main-2|butterfly|open|open|true|true|12|2026-02-10T09:00:00Z\n"
       "FACILITY|hospital-1|Regional Hospital|hospital|junction-b|250|true\n";
 }
+
+void test_network_parse_and_trace() {
+  const auto parsed = breakwater::parse_asset_network(network_fixture());
+  expect(parsed.has_value(), "complete network parses");
+  if (!parsed) return;
+  const auto& network = parsed.value();
+  expect(network.finalized(), "parsed network is finalized");
+  expect(network.zones().size() == 1 && network.pipes().size() == 2,
+         "network retains all assets");
+  const auto all = network.reachable_from_sources();
+  expect(all.size() == 3, "all active nodes are source reachable");
+  const auto pipe = breakwater::PipeId::parse("main-1");
+  expect(pipe.has_value(), "closed pipe fixture parses");
+  if (pipe) {
+    const auto isolated = network.reachable_from_sources({pipe.value()});
+    expect(isolated.size() == 1, "closed source pipe isolates downstream nodes");
+  }
+  expect(network.demand_for_nodes(all).value() == 20.75, "network demand is aggregated");
+  expect(network.facilities_for_nodes(all).size() == 1, "facility impact is indexed");
+  const auto round_trip = breakwater::parse_asset_network(
+      breakwater::serialize_asset_network(network));
+  expect(round_trip.has_value(), "serialized network parses again");
+}
 }  // namespace
 
 int main() {
@@ -87,6 +110,7 @@ int main() {
   test_timestamps();
   test_numbers_and_coordinates();
   test_evidence();
+  test_network_parse_and_trace();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
