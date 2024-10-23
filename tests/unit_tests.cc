@@ -103,6 +103,23 @@ void test_network_parse_and_trace() {
       breakwater::serialize_asset_network(network));
   expect(round_trip.has_value(), "serialized network parses again");
 }
+
+void test_network_rejects_bad_records() {
+  std::string missing = network_fixture();
+  const auto marker = missing.find("NODE|junction-b");
+  const auto end = missing.find('\n', marker);
+  missing.erase(marker, end - marker + 1);
+  const auto parsed = breakwater::parse_asset_network(missing);
+  expect(!parsed, "missing pipe endpoint is rejected");
+  expect(!parsed && parsed.error().code == breakwater::ErrorCode::relationship_error,
+         "relationship failure has stable error code");
+
+  breakwater::NetworkLimits limits;
+  limits.maximum_input_bytes = 8;
+  expect(!breakwater::parse_asset_network(network_fixture(), limits),
+         "network byte limit is enforced before parsing");
+  expect(!breakwater::parse_asset_network("not-a-header\n"), "format header is mandatory");
+}
 }  // namespace
 
 int main() {
@@ -111,6 +128,7 @@ int main() {
   test_numbers_and_coordinates();
   test_evidence();
   test_network_parse_and_trace();
+  test_network_rejects_bad_records();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
