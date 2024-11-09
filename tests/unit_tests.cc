@@ -1,5 +1,6 @@
 #include "breakwater/core.h"
 #include "breakwater/network.h"
+#include "breakwater/isolation.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -120,6 +121,29 @@ void test_network_rejects_bad_records() {
          "network byte limit is enforced before parsing");
   expect(!breakwater::parse_asset_network("not-a-header\n"), "format header is mandatory");
 }
+
+void test_isolation_planning() {
+  const auto parsed = breakwater::parse_asset_network(network_fixture());
+  const auto target = breakwater::PipeId::parse("main-2");
+  const auto evaluated = breakwater::Timestamp::parse("2027-06-27T09:00:00Z");
+  expect(parsed && target && evaluated, "isolation fixtures parse");
+  if (!parsed || !target || !evaluated) return;
+
+  const breakwater::IsolationPlanner planner;
+  const auto search = planner.plan(parsed.value(), target.value(), evaluated.value());
+  expect(search.has_value(), "isolation planner finds a closure set");
+  if (!search) return;
+  expect(!search.value().plans.empty(), "isolation search contains ranked plans");
+  const auto& best = search.value().plans.front();
+  expect(best.valves_to_close.size() == 1, "minimal closure is ranked first");
+  expect(best.interrupted_nodes.size() == 2, "downstream nodes are interrupted");
+  expect(best.interrupted_demand.value() == 20.75, "interrupted demand is calculated");
+  expect(best.affected_facilities.size() == 1, "critical facility impact is retained");
+  expect(best.affected_population == 12500, "population follows zone demand share");
+  expect(std::find(best.warnings.begin(), best.warnings.end(),
+                   breakwater::IsolationWarning::stale_valve_exercise) != best.warnings.end(),
+         "stale exercise history adds a plan warning");
+}
 }  // namespace
 
 int main() {
@@ -129,6 +153,7 @@ int main() {
   test_evidence();
   test_network_parse_and_trace();
   test_network_rejects_bad_records();
+  test_isolation_planning();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
