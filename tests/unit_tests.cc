@@ -144,6 +144,38 @@ void test_isolation_planning() {
                    breakwater::IsolationWarning::stale_valve_exercise) != best.warnings.end(),
          "stale exercise history adds a plan warning");
 }
+
+void test_isolation_validation_and_limits() {
+  const auto parsed = breakwater::parse_asset_network(network_fixture());
+  const auto target = breakwater::PipeId::parse("main-2");
+  const auto valve = breakwater::ValveId::parse("valve-1");
+  const auto evaluated = breakwater::Timestamp::parse("2026-06-27T09:00:00Z");
+  expect(parsed && target && valve && evaluated, "isolation validation fixtures parse");
+  if (!parsed || !target || !valve || !evaluated) return;
+  const breakwater::IsolationPlanner planner;
+  expect(!planner.evaluate(parsed.value(), target.value(), {}, evaluated.value()),
+         "empty closure set is rejected");
+  expect(!planner.evaluate(parsed.value(), target.value(), {valve.value(), valve.value()},
+                           evaluated.value()),
+         "duplicate valve closure is rejected");
+
+  breakwater::IsolationPolicy invalid_policy;
+  invalid_policy.maximum_combinations = 0;
+  const breakwater::IsolationPlanner invalid(invalid_policy);
+  expect(!invalid.plan(parsed.value(), target.value(), evaluated.value()),
+         "zero combination policy is rejected");
+
+  std::string unavailable = network_fixture();
+  const auto marker = unavailable.find("VALVE|valve-1");
+  const auto operable = unavailable.find("|true|true|24", marker);
+  unavailable.replace(operable, std::string("|true").size(), "|false");
+  const auto constrained = breakwater::parse_asset_network(unavailable);
+  expect(constrained.has_value(), "network with inoperable valve remains valid data");
+  if (constrained) {
+    expect(!planner.plan(constrained.value(), target.value(), evaluated.value()),
+           "inoperable boundary makes target infeasible");
+  }
+}
 }  // namespace
 
 int main() {
@@ -154,6 +186,7 @@ int main() {
   test_network_parse_and_trace();
   test_network_rejects_bad_records();
   test_isolation_planning();
+  test_isolation_validation_and_limits();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
