@@ -1,6 +1,7 @@
 #include "breakwater/core.h"
 #include "breakwater/network.h"
 #include "breakwater/isolation.h"
+#include "breakwater/hydraulics.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -176,6 +177,35 @@ void test_isolation_validation_and_limits() {
            "inoperable boundary makes target infeasible");
   }
 }
+
+void test_hydraulic_screening() {
+  const auto parsed = breakwater::parse_asset_network(network_fixture());
+  expect(parsed.has_value(), "hydraulic fixture parses");
+  if (!parsed) return;
+  const breakwater::HydraulicAnalyzer analyzer;
+  const auto baseline = analyzer.screen(parsed.value(), {});
+  expect(baseline.has_value(), "baseline hydraulic screen succeeds");
+  if (baseline) {
+    expect(baseline.value().converged, "baseline hydraulic iteration converges");
+    expect(baseline.value().nodes.size() == 3, "all node states are reported");
+    expect(baseline.value().pipes.size() == 2, "all pipe states are reported");
+    expect(baseline.value().unsupplied_demand.value() == 0.0,
+           "connected baseline has no unsupplied demand");
+    expect(baseline.value().total_demand.value() == 20.75,
+           "hydraulic total matches network demand");
+  }
+
+  const auto source_pipe = breakwater::PipeId::parse("main-1");
+  expect(source_pipe.has_value(), "hydraulic closure fixture parses");
+  if (source_pipe) {
+    breakwater::HydraulicScenario outage;
+    outage.closed_pipes.insert(source_pipe.value());
+    const auto screened = analyzer.screen(parsed.value(), outage);
+    expect(screened.has_value(), "outage hydraulic screen succeeds");
+    expect(screened && screened.value().unsupplied_demand.value() == 20.75,
+           "outage reports downstream unsupplied demand");
+  }
+}
 }  // namespace
 
 int main() {
@@ -187,6 +217,7 @@ int main() {
   test_network_rejects_bad_records();
   test_isolation_planning();
   test_isolation_validation_and_limits();
+  test_hydraulic_screening();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
