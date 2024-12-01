@@ -206,6 +206,41 @@ void test_hydraulic_screening() {
            "outage reports downstream unsupplied demand");
   }
 }
+
+void test_hydraulic_validation_and_flushing() {
+  const auto parsed = breakwater::parse_asset_network(network_fixture());
+  const auto target = breakwater::PipeId::parse("main-2");
+  const auto evaluated = breakwater::Timestamp::parse("2027-06-27T09:00:00Z");
+  expect(parsed && target && evaluated, "flushing fixtures parse");
+  if (!parsed || !target || !evaluated) return;
+  const breakwater::HydraulicAnalyzer analyzer;
+  breakwater::HydraulicScenario invalid;
+  const auto missing = breakwater::NodeId::parse("missing-node");
+  expect(missing.has_value(), "missing node fixture parses");
+  if (missing) invalid.demand_multipliers[missing.value()] = 2.0;
+  expect(!analyzer.screen(parsed.value(), invalid), "unknown demand node is rejected");
+
+  const breakwater::IsolationPlanner planner;
+  const auto search = planner.plan(parsed.value(), target.value(), evaluated.value());
+  expect(search.has_value(), "flushing has an isolation plan");
+  if (!search) return;
+  const auto flushing = analyzer.plan_flushing(parsed.value(), search.value().plans.front());
+  expect(flushing.has_value(), "flushing plan is generated");
+  if (flushing) {
+    expect(flushing.value().isolated_volume_litres > 0.0,
+           "flushing computes isolated pipe volume");
+    expect(flushing.value().target_flush_volume_litres >
+               flushing.value().isolated_volume_litres,
+           "flushing target applies turnover count");
+    expect(flushing.value().steps.size() == 1, "available hydrant becomes flush step");
+    expect(flushing.value().estimated_duration_minutes > 0.0,
+           "flushing duration is positive");
+  }
+  breakwater::FlushingPolicy bad_policy;
+  bad_policy.turnover_count = 0.0;
+  expect(!analyzer.plan_flushing(parsed.value(), search.value().plans.front(), bad_policy),
+         "invalid flushing policy is rejected");
+}
 }  // namespace
 
 int main() {
@@ -218,6 +253,7 @@ int main() {
   test_isolation_planning();
   test_isolation_validation_and_limits();
   test_hydraulic_screening();
+  test_hydraulic_validation_and_flushing();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
