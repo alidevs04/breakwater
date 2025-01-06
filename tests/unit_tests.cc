@@ -2,6 +2,7 @@
 #include "breakwater/network.h"
 #include "breakwater/isolation.h"
 #include "breakwater/hydraulics.h"
+#include "breakwater/dispatch.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -240,6 +241,31 @@ void test_hydraulic_validation_and_flushing() {
   bad_policy.turnover_count = 0.0;
   expect(!analyzer.plan_flushing(parsed.value(), search.value().plans.front(), bad_policy),
          "invalid flushing policy is rejected");
+}
+
+breakwater::Crew crew_fixture(std::string_view identifier, double easting) {
+  const auto id = breakwater::CrewId::parse(identifier);
+  const auto start = breakwater::Timestamp::parse("2026-06-27T08:00:00Z");
+  const auto end = breakwater::Timestamp::parse("2026-06-27T18:00:00Z");
+  const auto expiry = breakwater::Timestamp::parse("2027-01-01T00:00:00Z");
+  if (!id || !start || !end || !expiry) std::abort();
+  breakwater::Crew crew;
+  crew.id = id.value();
+  crew.name = "Distribution Response";
+  crew.skills = {breakwater::CrewSkill::water_distribution,
+                 breakwater::CrewSkill::valve_operation,
+                 breakwater::CrewSkill::excavation};
+  crew.certification_expiry[breakwater::CrewSkill::valve_operation] = expiry.value();
+  crew.base_location = {easting, 0.0};
+  crew.current_location = crew.base_location;
+  crew.shift_start = start.value();
+  crew.shift_end = end.value();
+  crew.available_at = start.value();
+  crew.member_count = 4;
+  crew.travel_speed_kph = 40.0;
+  crew.maximum_duty_hours = 14.0;
+  crew.equipment = {"valve-key", "excavator"};
+  return crew;
 }
 }  // namespace
 
