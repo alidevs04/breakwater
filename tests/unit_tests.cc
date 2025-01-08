@@ -267,6 +267,28 @@ breakwater::Crew crew_fixture(std::string_view identifier, double easting) {
   crew.equipment = {"valve-key", "excavator"};
   return crew;
 }
+
+breakwater::WorkPackage work_fixture(
+    std::string_view identifier, breakwater::CrewSkill skill, double easting,
+    std::uint32_t priority = 10) {
+  const auto id = breakwater::WorkId::parse(identifier);
+  const auto incident = breakwater::IncidentId::parse("incident-dispatch");
+  const auto earliest = breakwater::Timestamp::parse("2026-06-27T08:15:00Z");
+  const auto deadline = breakwater::Timestamp::parse("2026-06-27T12:00:00Z");
+  if (!id || !incident || !earliest || !deadline) std::abort();
+  breakwater::WorkPackage work;
+  work.id = id.value();
+  work.incident_id = incident.value();
+  work.kind = breakwater::WorkKind::valve_isolation;
+  work.location = {easting, 0.0};
+  work.required_skills = {skill};
+  work.earliest_start = earliest.value();
+  work.deadline = deadline.value();
+  work.duration_hours = 2.0;
+  work.required_members = 2;
+  work.priority = priority;
+  return work;
+}
 }  // namespace
 
 int main() {
