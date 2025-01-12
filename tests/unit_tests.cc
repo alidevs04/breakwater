@@ -289,6 +289,30 @@ breakwater::WorkPackage work_fixture(
   work.priority = priority;
   return work;
 }
+
+void test_dispatch_schedules_qualified_crew_without_overlap() {
+  auto crew = crew_fixture("crew-a", 0.0);
+  auto first = work_fixture("work-high", breakwater::CrewSkill::valve_operation, 10000.0, 100);
+  first.required_equipment = {"valve-key"};
+  auto second = work_fixture("work-low", breakwater::CrewSkill::excavation, 12000.0, 10);
+  second.required_equipment = {"excavator"};
+  const auto planned = breakwater::Timestamp::parse("2026-06-27T08:00:00Z");
+  expect(planned.has_value(), "dispatch timestamp parses");
+  if (!planned) return;
+  const breakwater::DispatchPlanner planner;
+  const auto schedule = planner.schedule({crew}, {second, first}, planned.value());
+  expect(schedule.has_value(), "dispatch schedule succeeds");
+  if (!schedule) return;
+  expect(schedule.value().assignments.size() == 2, "both packages are assigned");
+  expect(schedule.value().unassigned.empty(), "qualified work has no rejection");
+  if (schedule.value().assignments.size() == 2) {
+    const auto& a = schedule.value().assignments[0];
+    const auto& b = schedule.value().assignments[1];
+    expect(a.finish_at <= b.start_at, "crew assignments do not overlap");
+    expect(a.work_id.value() == "work-high", "priority controls scheduling order");
+    expect(b.depart_at == a.finish_at, "second dispatch departs after first work");
+  }
+}
 }  // namespace
 
 int main() {
@@ -302,6 +326,7 @@ int main() {
   test_isolation_validation_and_limits();
   test_hydraulic_screening();
   test_hydraulic_validation_and_flushing();
+  test_dispatch_schedules_qualified_crew_without_overlap();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
