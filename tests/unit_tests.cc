@@ -313,6 +313,35 @@ void test_dispatch_schedules_qualified_crew_without_overlap() {
     expect(b.depart_at == a.finish_at, "second dispatch departs after first work");
   }
 }
+
+void test_dispatch_reports_constraints_and_warnings() {
+  auto crew = crew_fixture("crew-a", 0.0);
+  auto sampling = work_fixture("sample", breakwater::CrewSkill::sampling, 1000.0);
+  const auto planned = breakwater::Timestamp::parse("2026-06-27T08:00:00Z");
+  expect(planned.has_value(), "dispatch rejection timestamp parses");
+  if (!planned) return;
+  const breakwater::DispatchPlanner planner;
+  const auto rejected = planner.schedule({crew}, {sampling}, planned.value());
+  expect(rejected && rejected.value().unassigned.size() == 1,
+         "unqualified package is explicitly unassigned");
+  expect(rejected && !rejected.value().unassigned.front().reasons.empty(),
+         "unassigned package retains reason");
+
+  auto distant = work_fixture("distant", breakwater::CrewSkill::valve_operation, 100000.0);
+  distant.deadline = breakwater::Timestamp::parse("2026-06-27T08:30:00Z").value();
+  const auto warned = planner.schedule({crew}, {distant}, planned.value());
+  expect(warned && warned.value().assignments.size() == 1,
+         "late work remains assignable for operator decision");
+  if (warned && !warned.value().assignments.empty()) {
+    const auto& warnings = warned.value().assignments.front().warnings;
+    expect(std::find(warnings.begin(), warnings.end(),
+                     breakwater::AssignmentWarning::long_travel) != warnings.end(),
+           "long travel warning is emitted");
+    expect(std::find(warnings.begin(), warnings.end(),
+                     breakwater::AssignmentWarning::deadline_risk) != warnings.end(),
+           "deadline risk warning is emitted");
+  }
+}
 }  // namespace
 
 int main() {
@@ -327,6 +356,7 @@ int main() {
   test_hydraulic_screening();
   test_hydraulic_validation_and_flushing();
   test_dispatch_schedules_qualified_crew_without_overlap();
+  test_dispatch_reports_constraints_and_warnings();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
