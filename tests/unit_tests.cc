@@ -342,6 +342,25 @@ void test_dispatch_reports_constraints_and_warnings() {
            "deadline risk warning is emitted");
   }
 }
+
+void test_dispatch_rejects_invalid_and_duplicate_inputs() {
+  auto crew = crew_fixture("crew-a", 0.0);
+  auto work = work_fixture("work-a", breakwater::CrewSkill::valve_operation, 1000.0);
+  const auto planned = breakwater::Timestamp::parse("2026-06-27T08:00:00Z");
+  expect(planned.has_value(), "dispatch validation timestamp parses");
+  if (!planned) return;
+  const breakwater::DispatchPlanner planner;
+  expect(!planner.schedule({crew, crew}, {work}, planned.value()),
+         "duplicate crew ids are rejected");
+  expect(!planner.schedule({crew}, {work, work}, planned.value()),
+         "duplicate work ids are rejected");
+  const auto empty = planner.schedule({}, {work}, planned.value());
+  expect(empty && empty.value().unassigned.size() == 1,
+         "empty fleet returns an unassigned record");
+  work.duration_hours = 0.0;
+  expect(!planner.schedule({crew}, {work}, planned.value()),
+         "zero duration work is invalid");
+}
 }  // namespace
 
 int main() {
@@ -357,6 +376,7 @@ int main() {
   test_hydraulic_validation_and_flushing();
   test_dispatch_schedules_qualified_crew_without_overlap();
   test_dispatch_reports_constraints_and_warnings();
+  test_dispatch_rejects_invalid_and_duplicate_inputs();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
