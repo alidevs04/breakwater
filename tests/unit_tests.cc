@@ -3,6 +3,7 @@
 #include "breakwater/isolation.h"
 #include "breakwater/hydraulics.h"
 #include "breakwater/dispatch.h"
+#include "breakwater/inventory.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -360,6 +361,12 @@ void test_dispatch_rejects_invalid_and_duplicate_inputs() {
   work.duration_hours = 0.0;
   expect(!planner.schedule({crew}, {work}, planned.value()),
          "zero duration work is invalid");
+}
+
+breakwater::PartSpecification clamp_spec(double minimum, double maximum, std::uint32_t pressure) {
+  return breakwater::PartSpecification{
+      breakwater::PartKind::repair_clamp, breakwater::PipeMaterial::ductile_iron,
+      minimum, maximum, pressure, "AWWA-C230"};
 }
 }  // namespace
 
