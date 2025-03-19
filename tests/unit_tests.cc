@@ -368,6 +368,23 @@ breakwater::PartSpecification clamp_spec(double minimum, double maximum, std::ui
       breakwater::PartKind::repair_clamp, breakwater::PipeMaterial::ductile_iron,
       minimum, maximum, pressure, "AWWA-C230"};
 }
+
+breakwater::StockLot stock_fixture(
+    std::string_view identifier, std::string sku, std::string yard,
+    breakwater::PartSpecification specification, std::uint64_t quantity,
+    std::uint64_t floor = 0) {
+  const auto id = breakwater::StockId::parse(identifier);
+  if (!id) std::abort();
+  breakwater::StockLot lot;
+  lot.id = id.value();
+  lot.sku = std::move(sku);
+  lot.yard = std::move(yard);
+  lot.bin = "A-01";
+  lot.specification = std::move(specification);
+  lot.on_hand = quantity;
+  lot.emergency_floor = floor;
+  return lot;
+}
 }  // namespace
 
 int main() {
