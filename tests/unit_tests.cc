@@ -385,6 +385,40 @@ breakwater::StockLot stock_fixture(
   lot.emergency_floor = floor;
   return lot;
 }
+
+void test_inventory_atomic_reservation_and_release() {
+  breakwater::StockLedger ledger;
+  expect(ledger.add_lot(stock_fixture("lot-exact", "CL-300", "north",
+                                      clamp_spec(300.0, 300.0, 1600), 5, 2)),
+         "exact stock lot is added");
+  expect(ledger.add_lot(stock_fixture("lot-wide", "CL-275-325", "south",
+                                      clamp_spec(275.0, 325.0, 2000), 4)),
+         "substitute stock lot is added");
+  const auto incident = breakwater::IncidentId::parse("incident-stock");
+  const auto work = breakwater::WorkId::parse("repair-stock");
+  const auto created = breakwater::Timestamp::parse("2026-06-27T09:00:00Z");
+  expect(incident && work && created, "inventory reservation fixtures parse");
+  if (!incident || !work || !created) return;
+  breakwater::PartRequest request;
+  request.line_id = "clamp-line";
+  request.required = clamp_spec(300.0, 300.0, 1600);
+  request.quantity = 5;
+  request.substitutions_allowed = true;
+  request.preferred_yards = {"north", "south"};
+  const auto reserved = ledger.reserve(
+      "reservation-1", incident.value(), work.value(), {request}, created.value());
+  expect(reserved.has_value(), "stock reservation spans compatible lots");
+  if (!reserved) return;
+  expect(reserved.value().lines.size() == 2, "reservation records each source lot");
+  expect(reserved.value().lines[0].quantity == 3,
+         "emergency floor is preserved on exact lot");
+  expect(reserved.value().lines[1].substituted, "wide clamp is marked as substitution");
+  expect(ledger.verify_invariants(), "reservation preserves ledger invariants");
+  expect(ledger.release("reservation-1"), "active reservation can be released");
+  expect(!ledger.release("reservation-1"), "released reservation cannot release twice");
+  expect(ledger.lots().at(breakwater::StockId::parse("lot-exact").value()).reserved == 0,
+         "release returns stock to availability");
+}
 }  // namespace
 
 int main() {
@@ -401,6 +435,7 @@ int main() {
   test_dispatch_schedules_qualified_crew_without_overlap();
   test_dispatch_reports_constraints_and_warnings();
   test_dispatch_rejects_invalid_and_duplicate_inputs();
+  test_inventory_atomic_reservation_and_release();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
