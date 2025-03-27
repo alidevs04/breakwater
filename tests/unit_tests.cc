@@ -419,6 +419,38 @@ void test_inventory_atomic_reservation_and_release() {
   expect(ledger.lots().at(breakwater::StockId::parse("lot-exact").value()).reserved == 0,
          "release returns stock to availability");
 }
+
+void test_inventory_failed_reservation_is_atomic_and_consumption_is_final() {
+  breakwater::StockLedger ledger;
+  const auto lot_id = breakwater::StockId::parse("lot-a");
+  expect(lot_id.has_value(), "stock id fixture parses");
+  if (!lot_id) return;
+  expect(ledger.add_lot(stock_fixture("lot-a", "CL-300", "north",
+                                      clamp_spec(300.0, 300.0, 1600), 3)),
+         "stock lot is added");
+  const auto incident = breakwater::IncidentId::parse("incident-stock");
+  const auto work = breakwater::WorkId::parse("repair-stock");
+  const auto created = breakwater::Timestamp::parse("2026-06-27T09:00:00Z");
+  if (!incident || !work || !created) std::abort();
+  breakwater::PartRequest impossible;
+  impossible.line_id = "line-a";
+  impossible.required = clamp_spec(300.0, 300.0, 1600);
+  impossible.quantity = 4;
+  expect(!ledger.reserve("too-large", incident.value(), work.value(), {impossible},
+                         created.value()),
+         "insufficient reservation fails");
+  expect(ledger.lots().at(lot_id.value()).reserved == 0,
+         "failed reservation leaves ledger unchanged");
+  impossible.quantity = 2;
+  const auto reserved = ledger.reserve(
+      "consume-me", incident.value(), work.value(), {impossible}, created.value());
+  expect(reserved.has_value(), "satisfiable reservation succeeds");
+  expect(ledger.consume("consume-me"), "reservation can be consumed");
+  expect(ledger.lots().at(lot_id.value()).on_hand == 1,
+         "consumption decrements on-hand stock");
+  expect(!ledger.consume("consume-me"), "consumption is not repeatable");
+  expect(!ledger.release("consume-me"), "consumed reservation cannot be released");
+}
 }  // namespace
 
 int main() {
@@ -436,6 +468,7 @@ int main() {
   test_dispatch_reports_constraints_and_warnings();
   test_dispatch_rejects_invalid_and_duplicate_inputs();
   test_inventory_atomic_reservation_and_release();
+  test_inventory_failed_reservation_is_atomic_and_consumption_is_final();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
