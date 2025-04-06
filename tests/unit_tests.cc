@@ -451,6 +451,32 @@ void test_inventory_failed_reservation_is_atomic_and_consumption_is_final() {
   expect(!ledger.consume("consume-me"), "consumption is not repeatable");
   expect(!ledger.release("consume-me"), "consumed reservation cannot be released");
 }
+
+void test_inventory_transfer_adjustment_and_disposition() {
+  breakwater::StockLedger ledger;
+  const auto source = breakwater::StockId::parse("lot-source");
+  const auto destination = breakwater::StockId::parse("lot-destination");
+  if (!source || !destination) std::abort();
+  expect(ledger.add_lot(stock_fixture("lot-source", "CL-300", "north",
+                                      clamp_spec(300.0, 300.0, 1600), 10, 2)),
+         "transfer source is added");
+  expect(ledger.transfer(source.value(), "south", "B-02", 4, destination.value()),
+         "unreserved stock transfers to a new lot");
+  expect(ledger.lots().at(source.value()).on_hand == 6, "source quantity decreases");
+  expect(ledger.lots().at(destination.value()).on_hand == 4,
+         "destination lot contains transferred quantity");
+  expect(ledger.adjust(destination.value(), -1, "cycle count correction"),
+         "negative unreserved adjustment succeeds");
+  expect(ledger.adjust(destination.value(), 2, "received loose units"),
+         "positive adjustment succeeds");
+  expect(ledger.set_disposition(destination.value(), breakwater::StockDisposition::quarantined),
+         "unreserved destination can be quarantined");
+  expect(ledger.available_quantity(ledger.lots().at(destination.value())) == 0,
+         "quarantined stock is unavailable");
+  expect(!ledger.transfer(source.value(), "south", "B-03", 100,
+                          breakwater::StockId::parse("lot-too-large").value()),
+         "transfer cannot exceed unreserved stock");
+}
 }  // namespace
 
 int main() {
@@ -469,6 +495,7 @@ int main() {
   test_dispatch_rejects_invalid_and_duplicate_inputs();
   test_inventory_atomic_reservation_and_release();
   test_inventory_failed_reservation_is_atomic_and_consumption_is_final();
+  test_inventory_transfer_adjustment_and_disposition();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
