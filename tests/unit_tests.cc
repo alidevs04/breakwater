@@ -4,6 +4,7 @@
 #include "breakwater/hydraulics.h"
 #include "breakwater/dispatch.h"
 #include "breakwater/inventory.h"
+#include "breakwater/sampling.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -476,6 +477,33 @@ void test_inventory_transfer_adjustment_and_disposition() {
   expect(!ledger.transfer(source.value(), "south", "B-03", 100,
                           breakwater::StockId::parse("lot-too-large").value()),
          "transfer cannot exceed unreserved stock");
+}
+
+breakwater::SamplingPlan sampling_plan_fixture() {
+  const auto advisory = breakwater::AdvisoryId::parse("advisory-1");
+  const auto node = breakwater::NodeId::parse("junction-a");
+  const auto created = breakwater::Timestamp::parse("2026-06-27T07:00:00Z");
+  if (!advisory || !node || !created) std::abort();
+  breakwater::SamplingPlan plan;
+  plan.id = "plan-1";
+  plan.advisory_id = advisory.value();
+  plan.created_at = created.value();
+  plan.approved_by = "water-quality-supervisor";
+  plan.sites.emplace("site-a", breakwater::SamplingSite{
+      "site-a", node.value(), breakwater::SamplingSiteKind::flushing_endpoint,
+      "Hydrant at junction A",
+      {breakwater::SamplingPurpose::bacteriological,
+       breakwater::SamplingPurpose::disinfectant_residual,
+       breakwater::SamplingPurpose::turbidity,
+       breakwater::SamplingPurpose::return_to_service},
+      true});
+  plan.rounds.push_back(breakwater::SamplingRound{
+      1, breakwater::Timestamp::parse("2026-06-27T08:00:00Z").value(),
+      breakwater::Timestamp::parse("2026-06-27T10:00:00Z").value(), {"site-a"}});
+  plan.rounds.push_back(breakwater::SamplingRound{
+      2, breakwater::Timestamp::parse("2026-06-28T08:00:00Z").value(),
+      breakwater::Timestamp::parse("2026-06-28T10:00:00Z").value(), {"site-a"}});
+  return plan;
 }
 }  // namespace
 
