@@ -505,6 +505,17 @@ breakwater::SamplingPlan sampling_plan_fixture() {
       breakwater::Timestamp::parse("2026-06-28T10:00:00Z").value(), {"site-a"}});
   return plan;
 }
+
+breakwater::SampleRecord sample_fixture(std::string_view identifier, std::uint32_t round) {
+  const auto id = breakwater::SampleId::parse(identifier);
+  if (!id) std::abort();
+  breakwater::SampleRecord sample;
+  sample.id = id.value();
+  sample.plan_id = "plan-1";
+  sample.site_id = "site-a";
+  sample.round_number = round;
+  return sample;
+}
 }  // namespace
 
 int main() {
