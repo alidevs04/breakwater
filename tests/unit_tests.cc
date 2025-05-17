@@ -516,6 +516,34 @@ breakwater::SampleRecord sample_fixture(std::string_view identifier, std::uint32
   sample.round_number = round;
   return sample;
 }
+
+void complete_sample(
+    breakwater::SamplingRegistry& registry, const breakwater::SampleId& id,
+    std::string_view collected, std::string_view received, std::string_view analyzed,
+    bool coliform = false) {
+  const auto collected_at = breakwater::Timestamp::parse(collected);
+  const auto received_at = breakwater::Timestamp::parse(received);
+  const auto analyzed_at = breakwater::Timestamp::parse(analyzed);
+  if (!collected_at || !received_at || !analyzed_at) std::abort();
+  expect(registry.collect(id, collected_at.value(), "sampler", "utility"),
+         "sample collection succeeds");
+  expect(registry.transfer(id, collected_at.value().add_seconds(600), "courier", "utility"),
+         "sample custody transfer succeeds");
+  expect(registry.receive(id, received_at.value(), "receiver", "regional-lab"),
+         "sample laboratory receipt succeeds");
+  breakwater::LaboratoryResult result;
+  result.analyzed_at = analyzed_at.value();
+  result.laboratory = "regional-lab";
+  result.method = "SM-9223B";
+  result.total_coliform_present = coliform;
+  result.e_coli_present = false;
+  result.chlorine_residual = breakwater::ChlorineMgPerLitre(0.6);
+  result.turbidity = breakwater::TurbidityNtu(0.2);
+  result.sample_temperature_celsius = 8.0;
+  result.quality_control_accepted = true;
+  expect(registry.analyze(id, std::move(result), "analyst"),
+         "sample analysis succeeds");
+}
 }  // namespace
 
 int main() {
