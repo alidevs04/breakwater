@@ -544,6 +544,29 @@ void complete_sample(
   expect(registry.analyze(id, std::move(result), "analyst"),
          "sample analysis succeeds");
 }
+
+void test_sampling_two_round_clearance() {
+  breakwater::SamplingRegistry registry;
+  expect(registry.register_plan(sampling_plan_fixture()), "sampling plan registers");
+  auto first = sample_fixture("sample-1", 1);
+  auto second = sample_fixture("sample-2", 2);
+  const auto first_id = first.id;
+  const auto second_id = second.id;
+  expect(registry.schedule_sample(std::move(first)), "first sample schedules");
+  expect(registry.schedule_sample(std::move(second)), "second sample schedules");
+  complete_sample(registry, first_id, "2026-06-27T08:30:00Z",
+                  "2026-06-27T09:30:00Z", "2026-06-27T12:00:00Z");
+  complete_sample(registry, second_id, "2026-06-28T08:30:00Z",
+                  "2026-06-28T09:30:00Z", "2026-06-28T12:00:00Z");
+  const auto evaluated = breakwater::Timestamp::parse("2026-06-28T13:00:00Z");
+  if (!evaluated) std::abort();
+  const auto assessment = registry.assess_clearance("plan-1", {}, evaluated.value());
+  expect(assessment.has_value(), "clearance assessment succeeds");
+  expect(assessment && assessment.value().state == breakwater::ClearanceState::eligible,
+         "two acceptable spaced rounds become eligible");
+  expect(assessment && assessment.value().samples.size() == 2,
+         "clearance retains each sample assessment");
+}
 }  // namespace
 
 int main() {
@@ -563,6 +586,7 @@ int main() {
   test_inventory_atomic_reservation_and_release();
   test_inventory_failed_reservation_is_atomic_and_consumption_is_final();
   test_inventory_transfer_adjustment_and_disposition();
+  test_sampling_two_round_clearance();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
