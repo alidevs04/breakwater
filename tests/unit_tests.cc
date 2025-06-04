@@ -567,6 +567,31 @@ void test_sampling_two_round_clearance() {
   expect(assessment && assessment.value().samples.size() == 2,
          "clearance retains each sample assessment");
 }
+
+void test_sampling_contamination_and_lifecycle_guards() {
+  breakwater::SamplingRegistry registry;
+  expect(registry.register_plan(sampling_plan_fixture()), "hold sampling plan registers");
+  auto first = sample_fixture("sample-hold", 1);
+  const auto id = first.id;
+  expect(registry.schedule_sample(std::move(first)), "hold sample schedules");
+  expect(!registry.receive(id, breakwater::Timestamp::parse("2026-06-27T09:00:00Z").value(),
+                           "receiver", "regional-lab"),
+         "uncollected sample cannot be received");
+  complete_sample(registry, id, "2026-06-27T08:30:00Z",
+                  "2026-06-27T09:30:00Z", "2026-06-27T12:00:00Z", true);
+  expect(!registry.collect(id, breakwater::Timestamp::parse("2026-06-27T09:00:00Z").value(),
+                           "sampler", "utility"),
+         "analyzed sample cannot be collected again");
+  expect(!registry.invalidate(id, breakwater::Timestamp::parse("2026-06-27T13:00:00Z").value(),
+                              "supervisor", "container damaged"),
+         "analyzed sample cannot be invalidated");
+  const auto evaluated = breakwater::Timestamp::parse("2026-06-27T13:00:00Z");
+  const auto assessment = registry.assess_clearance("plan-1", {}, evaluated.value());
+  expect(assessment && assessment.value().state == breakwater::ClearanceState::hold,
+         "positive coliform result places clearance on hold");
+  expect(assessment && !assessment.value().hold_reasons.empty(),
+         "health hold retains its reasons");
+}
 }  // namespace
 
 int main() {
@@ -587,6 +612,7 @@ int main() {
   test_inventory_failed_reservation_is_atomic_and_consumption_is_final();
   test_inventory_transfer_adjustment_and_disposition();
   test_sampling_two_round_clearance();
+  test_sampling_contamination_and_lifecycle_guards();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
