@@ -5,6 +5,7 @@
 #include "breakwater/dispatch.h"
 #include "breakwater/inventory.h"
 #include "breakwater/sampling.h"
+#include "breakwater/advisory.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -591,6 +592,28 @@ void test_sampling_contamination_and_lifecycle_guards() {
          "positive coliform result places clearance on hold");
   expect(assessment && !assessment.value().hold_reasons.empty(),
          "health hold retains its reasons");
+}
+
+breakwater::Result<breakwater::Advisory> advisory_fixture(
+    breakwater::AdvisoryService& service) {
+  const auto network = breakwater::parse_asset_network(network_fixture());
+  const auto target = breakwater::PipeId::parse("main-2");
+  const auto now = breakwater::Timestamp::parse("2026-06-27T09:00:00Z");
+  const auto advisory_id = breakwater::AdvisoryId::parse("advisory-1");
+  const auto incident = breakwater::IncidentId::parse("incident-advisory");
+  if (!network || !target || !now || !advisory_id || !incident) std::abort();
+  const breakwater::IsolationPlanner isolation_planner;
+  const auto isolation = isolation_planner.plan(network.value(), target.value(), now.value());
+  if (!isolation) return isolation.error();
+  breakwater::HydraulicScenario scenario;
+  scenario.closed_pipes = isolation.value().plans.front().closed_pipes;
+  const breakwater::HydraulicAnalyzer hydraulic_analyzer;
+  const auto hydraulic = hydraulic_analyzer.screen(network.value(), scenario);
+  if (!hydraulic) return hydraulic.error();
+  return service.create(advisory_id.value(), incident.value(),
+                        breakwater::AdvisoryCause::main_break, network.value(),
+                        isolation.value().plans.front(), hydraulic.value(), now.value(),
+                        "duty-manager");
 }
 }  // namespace
 
