@@ -615,6 +615,15 @@ breakwater::Result<breakwater::Advisory> advisory_fixture(
                         isolation.value().plans.front(), hydraulic.value(), now.value(),
                         "duty-manager");
 }
+
+breakwater::EvidenceReference restoration_evidence_fixture(std::string_view observed) {
+  const auto id = breakwater::EvidenceId::parse("restoration-pressure-log");
+  const auto timestamp = breakwater::Timestamp::parse(observed);
+  if (!id || !timestamp) std::abort();
+  return breakwater::EvidenceReference{
+      id.value(), "file:///incidents/restoration.csv", std::string(64, 'b'), "text/csv",
+      timestamp.value()};
+}
 }  // namespace
 
 int main() {
