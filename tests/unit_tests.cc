@@ -670,6 +670,37 @@ void test_advisory_full_lifecycle() {
                              {breakwater::AudienceKind::internal_operations}, "late edit"),
          "lifted advisory is immutable");
 }
+
+void test_advisory_transition_guards() {
+  breakwater::AdvisoryService service;
+  auto created = advisory_fixture(service);
+  if (!created) std::abort();
+  auto advisory = std::move(created).value();
+  const auto issue_time = breakwater::Timestamp::parse("2026-06-27T09:15:00Z").value();
+  expect(!service.issue(advisory, issue_time, "public-health-officer", "missing notice"),
+         "advisory cannot issue without notice");
+  expect(service.cancel_draft(advisory, issue_time, "duty-manager", "break report disproven"),
+         "draft advisory can be cancelled");
+  expect(!service.issue(advisory, issue_time, "public-health-officer", "too late"),
+         "cancelled advisory cannot issue");
+
+  auto second = advisory_fixture(service);
+  if (!second) std::abort();
+  auto active = std::move(second).value();
+  expect(service.add_notice(active, issue_time, "author", "Advisory", "Boil water.",
+                            {breakwater::AudienceKind::all_customers}, "main break"),
+         "guard fixture notice is added");
+  expect(service.issue(active, issue_time, "authority", "authorized"),
+         "guard fixture is issued");
+  auto wrong_plan = sampling_plan_fixture();
+  wrong_plan.advisory_id = breakwater::AdvisoryId::parse("other-advisory").value();
+  expect(!service.attach_sampling_plan(active, wrong_plan, issue_time, "supervisor"),
+         "mismatched sampling plan is rejected");
+  breakwater::ClearanceAssessment hold;
+  hold.state = breakwater::ClearanceState::hold;
+  expect(!service.record_clearance(active, hold, issue_time, "supervisor"),
+         "clearance requires attached sampling plan");
+}
 }  // namespace
 
 int main() {
@@ -692,6 +723,7 @@ int main() {
   test_sampling_two_round_clearance();
   test_sampling_contamination_and_lifecycle_guards();
   test_advisory_full_lifecycle();
+  test_advisory_transition_guards();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
