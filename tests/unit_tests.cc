@@ -624,6 +624,52 @@ breakwater::EvidenceReference restoration_evidence_fixture(std::string_view obse
       id.value(), "file:///incidents/restoration.csv", std::string(64, 'b'), "text/csv",
       timestamp.value()};
 }
+
+void test_advisory_full_lifecycle() {
+  breakwater::AdvisoryService service;
+  auto created = advisory_fixture(service);
+  expect(created.has_value(), "advisory is derived from operational evidence");
+  if (!created) return;
+  auto advisory = std::move(created).value();
+  expect(!advisory.boundary.nodes.empty(), "advisory boundary contains affected nodes");
+  const auto notice_time = breakwater::Timestamp::parse("2026-06-27T09:10:00Z").value();
+  expect(service.add_notice(
+      advisory, notice_time, "communications-lead", "Boil water advisory",
+      "Customers in the Central District must boil water before consumption.",
+      {breakwater::AudienceKind::all_customers,
+       breakwater::AudienceKind::critical_facilities},
+      "pressure loss following main break"),
+      "initial advisory notice is recorded");
+  const auto issue_time = breakwater::Timestamp::parse("2026-06-27T09:15:00Z").value();
+  expect(service.issue(advisory, issue_time, "public-health-officer",
+                       "precautionary advisory authorized"),
+         "advisory is issued by authority");
+  auto plan = sampling_plan_fixture();
+  expect(service.attach_sampling_plan(
+      advisory, plan, breakwater::Timestamp::parse("2026-06-27T10:00:00Z").value(),
+      "water-quality-supervisor"),
+      "matching sampling plan attaches");
+  breakwater::ClearanceAssessment clearance;
+  clearance.state = breakwater::ClearanceState::eligible;
+  clearance.latest_qualifying_result =
+      breakwater::Timestamp::parse("2026-06-28T12:00:00Z").value();
+  expect(service.record_clearance(
+      advisory, clearance, breakwater::Timestamp::parse("2026-06-28T12:15:00Z").value(),
+      "water-quality-supervisor"),
+      "eligible clearance is recorded");
+  const auto lift_time = breakwater::Timestamp::parse("2026-06-28T13:00:00Z").value();
+  expect(service.lift(advisory, lift_time, "public-health-officer",
+                      restoration_evidence_fixture("2026-06-28T12:30:00Z"),
+                      "pressure and sample evidence support return to service"),
+         "cleared advisory can be lifted");
+  expect(advisory.state == breakwater::AdvisoryState::lifted,
+         "advisory ends in lifted state");
+  expect(advisory.revision >= 6 && advisory.decisions.size() >= 5,
+         "advisory retains revisioned decision history");
+  expect(!service.add_notice(advisory, lift_time, "author", "title", "body",
+                             {breakwater::AudienceKind::internal_operations}, "late edit"),
+         "lifted advisory is immutable");
+}
 }  // namespace
 
 int main() {
@@ -645,6 +691,7 @@ int main() {
   test_inventory_transfer_adjustment_and_disposition();
   test_sampling_two_round_clearance();
   test_sampling_contamination_and_lifecycle_guards();
+  test_advisory_full_lifecycle();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
