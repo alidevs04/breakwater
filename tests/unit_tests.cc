@@ -6,6 +6,7 @@
 #include "breakwater/inventory.h"
 #include "breakwater/sampling.h"
 #include "breakwater/advisory.h"
+#include "breakwater/incident.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -701,6 +702,78 @@ void test_advisory_transition_guards() {
   expect(!service.record_clearance(active, hold, issue_time, "supervisor"),
          "clearance requires attached sampling plan");
 }
+
+void test_incident_full_event_sourced_lifecycle() {
+  const auto incident_id = breakwater::IncidentId::parse("incident-case-1");
+  const auto pipe_id = breakwater::PipeId::parse("main-2");
+  const auto valve_1 = breakwater::ValveId::parse("valve-1");
+  const auto valve_2 = breakwater::ValveId::parse("valve-2");
+  const auto advisory_id = breakwater::AdvisoryId::parse("advisory-1");
+  const auto base = breakwater::Timestamp::parse("2026-06-27T09:00:00Z");
+  if (!incident_id || !pipe_id || !valve_1 || !valve_2 || !advisory_id || !base) std::abort();
+  auto reported = breakwater::IncidentCase::report(
+      incident_id.value(), pipe_id.value(), breakwater::IncidentSeverity::major,
+      base.value(), "dispatcher", "CALL-2026-144", "water surfacing through pavement");
+  expect(reported.has_value(), "incident report creates aggregate");
+  if (!reported) return;
+  auto incident = std::move(reported).value();
+  auto at = [&](std::int64_t minutes) { return base.value().add_seconds(minutes * 60); };
+  expect(incident.field_verify(1, at(5), "field-lead", "photo-1", "active main break"),
+         "incident is field verified");
+  expect(incident.triage(2, at(10), "duty-manager", breakwater::IncidentSeverity::critical,
+                         "hospital service is at risk"),
+         "incident is triaged");
+  expect(incident.attach_advisory(3, at(12), "health-liaison", advisory_id.value()),
+         "advisory link can be recorded during response");
+  expect(incident.authorize_isolation(4, at(15), "distribution-supervisor",
+                                      {valve_1.value(), valve_2.value()}, "isolation-plan-7"),
+         "isolation is authorized");
+  expect(incident.record_valve_operation(5, at(20), "operator-a", valve_1.value(), true,
+                                         "valve-photo-1"),
+         "first valve closure is recorded");
+  expect(incident.record_valve_operation(6, at(25), "operator-b", valve_2.value(), true,
+                                         "valve-photo-2"),
+         "second valve closure is recorded");
+  expect(incident.confirm_isolation(7, at(30), "field-lead", "pressure-zero-log"),
+         "complete closure set confirms isolation");
+  expect(incident.start_repair(8, at(35), "repair-lead", "work-order-22"),
+         "repair starts after isolation");
+  expect(incident.complete_repair(9, at(120), "repair-lead", "installed stainless clamp",
+                                  "repair-photo-1"),
+         "repair completion records method and evidence");
+  expect(incident.start_flushing(10, at(125), "water-quality", "flush-plan-4"),
+         "flushing starts after repair");
+  expect(incident.complete_flushing(11, at(180), "water-quality", "45000",
+                                    "flush-meter-log"),
+         "flushing completion records measured volume");
+  expect(incident.record_sampling_clearance(12, at(300), "water-quality",
+                                            "clearance-assessment-5"),
+         "sampling clearance is recorded");
+  expect(incident.authorize_restoration(13, at(305), "duty-manager", "restore-auth-2"),
+         "restoration prerequisites authorize reopening");
+  expect(incident.record_valve_operation(14, at(310), "operator-b", valve_2.value(), false,
+                                         "reopen-photo-2"),
+         "first valve reopening is recorded");
+  expect(incident.record_valve_operation(15, at(315), "operator-a", valve_1.value(), false,
+                                         "reopen-photo-1"),
+         "second valve reopening is recorded");
+  expect(incident.restore_service(16, at(330), "field-lead", "restored-pressure-log"),
+         "service restoration requires every valve reopened");
+  expect(incident.close(17, at(360), "compliance-manager", "packet-incident-case-1"),
+         "restored incident closes with compliance packet");
+  expect(incident.snapshot().state == breakwater::IncidentState::closed,
+         "incident reaches closed state");
+  expect(incident.snapshot().version == 18, "every accepted command advances version");
+  const auto replayed = breakwater::IncidentCase::replay(incident.events());
+  expect(replayed.has_value(), "incident event stream replays");
+  expect(replayed && replayed.value().snapshot().state == breakwater::IncidentState::closed,
+         "replay reproduces terminal state");
+  expect(replayed && replayed.value().snapshot().evidence_ids == incident.snapshot().evidence_ids,
+         "replay reproduces evidence manifest");
+  expect(incident.take_uncommitted_events().size() == 18,
+         "new aggregate exposes uncommitted event batch");
+  expect(incident.take_uncommitted_events().empty(), "taking uncommitted events drains batch");
+}
 }  // namespace
 
 int main() {
@@ -724,6 +797,7 @@ int main() {
   test_sampling_contamination_and_lifecycle_guards();
   test_advisory_full_lifecycle();
   test_advisory_transition_guards();
+  test_incident_full_event_sourced_lifecycle();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
