@@ -842,6 +842,8 @@ void test_incident_replay_keeps_valve_attribute_storage_alive() {
                          std::set<breakwater::ValveId>{valve_1, valve_2},
          "replay parses valve views while event attribute storage remains alive");
 }
+
+std::vector<breakwater::IncidentEvent> short_incident_stream();
 }  // namespace
 
 int main() {
