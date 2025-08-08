@@ -774,6 +774,47 @@ void test_incident_full_event_sourced_lifecycle() {
          "new aggregate exposes uncommitted event batch");
   expect(incident.take_uncommitted_events().empty(), "taking uncommitted events drains batch");
 }
+
+void test_incident_guards_conflicts_and_bad_replay() {
+  const auto incident_id = breakwater::IncidentId::parse("incident-case-2");
+  const auto pipe_id = breakwater::PipeId::parse("main-2");
+  const auto valve = breakwater::ValveId::parse("valve-1");
+  const auto base = breakwater::Timestamp::parse("2026-06-27T09:00:00Z");
+  if (!incident_id || !pipe_id || !valve || !base) std::abort();
+  auto reported = breakwater::IncidentCase::report(
+      incident_id.value(), pipe_id.value(), breakwater::IncidentSeverity::moderate,
+      base.value(), "dispatcher", "CALL-145", "suspected leak");
+  if (!reported) std::abort();
+  auto incident = std::move(reported).value();
+  expect(!incident.field_verify(0, base.value().add_seconds(60), "field", "evidence", "leak"),
+         "stale expected version is rejected");
+  expect(incident.field_verify(1, base.value().add_seconds(60), "field", "evidence", "leak"),
+         "correct expected version succeeds");
+  expect(!incident.start_repair(2, base.value().add_seconds(120), "repair", "work-1"),
+         "repair cannot skip triage and isolation");
+  expect(incident.triage(2, base.value().add_seconds(120), "manager",
+                         breakwater::IncidentSeverity::major, "confirmed break"),
+         "triage succeeds after verification");
+  expect(incident.authorize_isolation(3, base.value().add_seconds(180), "manager",
+                                      {valve.value()}, "plan-1"),
+         "single valve isolation is authorized");
+  expect(!incident.confirm_isolation(4, base.value().add_seconds(240), "field", "pressure"),
+         "isolation cannot confirm before closure");
+  auto corrupted = incident.events();
+  corrupted.back().sequence = 99;
+  expect(!breakwater::IncidentCase::replay(corrupted), "non-contiguous event stream is rejected");
+
+  auto cancel_case = breakwater::IncidentCase::report(
+      breakwater::IncidentId::parse("incident-cancel").value(), pipe_id.value(),
+      breakwater::IncidentSeverity::minor, base.value(), "dispatcher", "CALL-146",
+      "report could not be located");
+  if (!cancel_case) std::abort();
+  expect(cancel_case.value().cancel(1, base.value().add_seconds(60), "manager",
+                                    "duplicate customer call"),
+         "early incident can be cancelled");
+  expect(!cancel_case.value().add_note(2, base.value().add_seconds(120), "dispatcher", "late"),
+         "terminal cancelled incident is immutable");
+}
 }  // namespace
 
 int main() {
@@ -798,6 +839,7 @@ int main() {
   test_advisory_full_lifecycle();
   test_advisory_transition_guards();
   test_incident_full_event_sourced_lifecycle();
+  test_incident_guards_conflicts_and_bad_replay();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
