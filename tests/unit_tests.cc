@@ -815,6 +815,33 @@ void test_incident_guards_conflicts_and_bad_replay() {
   expect(!cancel_case.value().add_note(2, base.value().add_seconds(120), "dispatcher", "late"),
          "terminal cancelled incident is immutable");
 }
+
+void test_incident_replay_keeps_valve_attribute_storage_alive() {
+  const auto incident_id = breakwater::IncidentId::parse("incident-valve-view").value();
+  const auto pipe_id = breakwater::PipeId::parse("main-2").value();
+  const auto valve_1 = breakwater::ValveId::parse("valve-view-1").value();
+  const auto valve_2 = breakwater::ValveId::parse("valve-view-2").value();
+  const auto base = breakwater::Timestamp::parse("2026-06-27T09:00:00Z").value();
+  auto incident = breakwater::IncidentCase::report(
+      incident_id, pipe_id, breakwater::IncidentSeverity::major, base, "dispatcher",
+      "CALL-VIEW", "valve list lifetime regression");
+  if (!incident) std::abort();
+  expect(incident.value().field_verify(1, base.add_seconds(60), "field", "evidence-view",
+                                       "break confirmed"),
+         "valve view fixture verifies");
+  expect(incident.value().triage(2, base.add_seconds(120), "manager",
+                                 breakwater::IncidentSeverity::major, "isolation required"),
+         "valve view fixture triages");
+  expect(incident.value().authorize_isolation(
+             3, base.add_seconds(180), "manager", {valve_1, valve_2}, "plan-view"),
+         "valve view fixture authorizes isolation");
+
+  const auto replayed = breakwater::IncidentCase::replay(incident.value().events());
+  expect(replayed.has_value(), "isolation event with comma-separated valves replays");
+  expect(replayed && replayed.value().snapshot().required_valves ==
+                         std::set<breakwater::ValveId>{valve_1, valve_2},
+         "replay parses valve views while event attribute storage remains alive");
+}
 }  // namespace
 
 int main() {
@@ -840,6 +867,7 @@ int main() {
   test_advisory_transition_guards();
   test_incident_full_event_sourced_lifecycle();
   test_incident_guards_conflicts_and_bad_replay();
+  test_incident_replay_keeps_valve_attribute_storage_alive();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
