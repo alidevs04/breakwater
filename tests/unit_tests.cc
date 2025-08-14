@@ -844,6 +844,25 @@ void test_incident_replay_keeps_valve_attribute_storage_alive() {
 }
 
 std::vector<breakwater::IncidentEvent> short_incident_stream();
+
+std::vector<breakwater::IncidentEvent> short_incident_stream() {
+  const auto incident_id = breakwater::IncidentId::parse("journal-incident");
+  const auto pipe_id = breakwater::PipeId::parse("main-2");
+  const auto base = breakwater::Timestamp::parse("2026-06-27T09:00:00Z");
+  if (!incident_id || !pipe_id || !base) std::abort();
+  auto incident = breakwater::IncidentCase::report(
+      incident_id.value(), pipe_id.value(), breakwater::IncidentSeverity::major,
+      base.value(), "dispatcher", "CALL-JOURNAL", "journal codec test break");
+  if (!incident) std::abort();
+  expect(incident.value().field_verify(1, base.value().add_seconds(60), "field-lead",
+                                       "evidence-1", "break confirmed"),
+         "journal fixture verification succeeds");
+  expect(incident.value().triage(2, base.value().add_seconds(120), "duty-manager",
+                                 breakwater::IncidentSeverity::critical,
+                                 "critical customer affected"),
+         "journal fixture triage succeeds");
+  return incident.value().events();
+}
 }  // namespace
 
 int main() {
