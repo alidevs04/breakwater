@@ -863,6 +863,31 @@ std::vector<breakwater::IncidentEvent> short_incident_stream() {
          "journal fixture triage succeeds");
   return incident.value().events();
 }
+
+void test_incident_replay_sessions_are_atomic_and_owned() {
+  const auto events = short_incident_stream();
+  std::vector<std::vector<breakwater::IncidentEvent>> sessions{
+      std::vector<breakwater::IncidentEvent>(events.begin(), events.begin() + 1),
+      std::vector<breakwater::IncidentEvent>(events.begin() + 1, events.begin() + 2),
+      std::vector<breakwater::IncidentEvent>(events.begin() + 2, events.end()),
+  };
+  const auto replayed = breakwater::IncidentCase::replay_sessions(sessions);
+  expect(replayed.has_value(), "incident stream resumes across replay sessions");
+  expect(replayed && replayed.value().snapshot().version == events.size(),
+         "session replay advances each event exactly once");
+  expect(replayed && replayed.value().events() == events,
+         "session replay retains an owned canonical event history");
+
+  sessions[1].front().sequence = 99;
+  expect(!breakwater::IncidentCase::replay_sessions(sessions),
+         "invalid event rolls back its complete replay session");
+  sessions[1].front() = events[1];
+  sessions.push_back({});
+  expect(!breakwater::IncidentCase::replay_sessions(sessions),
+         "empty persistence session is rejected explicitly");
+  expect(!breakwater::IncidentCase::replay_sessions({}),
+         "missing persistence sessions are rejected explicitly");
+}
 }  // namespace
 
 int main() {
@@ -889,6 +914,7 @@ int main() {
   test_incident_full_event_sourced_lifecycle();
   test_incident_guards_conflicts_and_bad_replay();
   test_incident_replay_keeps_valve_attribute_storage_alive();
+  test_incident_replay_sessions_are_atomic_and_owned();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
