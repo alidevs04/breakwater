@@ -7,6 +7,7 @@
 #include "breakwater/sampling.h"
 #include "breakwater/advisory.h"
 #include "breakwater/incident.h"
+#include "breakwater/journal.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -888,6 +889,33 @@ void test_incident_replay_sessions_are_atomic_and_owned() {
   expect(!breakwater::IncidentCase::replay_sessions({}),
          "missing persistence sessions are rejected explicitly");
 }
+
+void test_journal_round_trip_append_and_replay() {
+  const auto events = short_incident_stream();
+  const auto encoded = breakwater::encode_journal(events);
+  expect(encoded.has_value(), "incident journal encodes");
+  if (!encoded) return;
+  const auto decoded = breakwater::decode_journal(encoded.value());
+  expect(decoded.has_value(), "incident journal decodes");
+  expect(decoded && decoded.value().events == events, "journal preserves every event field");
+  const auto replayed = decoded ? breakwater::IncidentCase::replay(decoded.value().events)
+                                : breakwater::Result<breakwater::IncidentCase>(
+                                      breakwater::Error{breakwater::ErrorCode::invalid_format,
+                                                        "decode failed"});
+  expect(replayed && replayed.value().snapshot().state == breakwater::IncidentState::triaged,
+         "decoded journal replays into aggregate state");
+
+  auto empty = breakwater::encode_journal({});
+  expect(empty.has_value(), "empty journal header encodes");
+  if (!empty) return;
+  for (const auto& event : events) {
+    expect(breakwater::append_journal_event(empty.value(), event),
+           "contiguous event appends to journal");
+  }
+  const auto appended = breakwater::decode_journal(empty.value());
+  expect(appended && appended.value().events == events,
+         "incrementally appended journal equals batch encoding");
+}
 }  // namespace
 
 int main() {
@@ -915,6 +943,7 @@ int main() {
   test_incident_guards_conflicts_and_bad_replay();
   test_incident_replay_keeps_valve_attribute_storage_alive();
   test_incident_replay_sessions_are_atomic_and_owned();
+  test_journal_round_trip_append_and_replay();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
