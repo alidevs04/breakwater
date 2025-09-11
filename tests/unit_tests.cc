@@ -916,6 +916,31 @@ void test_journal_round_trip_append_and_replay() {
   expect(appended && appended.value().events == events,
          "incrementally appended journal equals batch encoding");
 }
+
+void test_journal_detects_corruption_and_recovers_only_torn_tail() {
+  const auto encoded = breakwater::encode_journal(short_incident_stream());
+  if (!encoded) std::abort();
+  auto corrupted = encoded.value();
+  corrupted.back() ^= 0x5aU;
+  const auto failed = breakwater::decode_journal(corrupted);
+  expect(!failed, "journal checksum detects payload corruption");
+  expect(!failed && failed.error().code == breakwater::ErrorCode::integrity_error,
+         "checksum failure has integrity error code");
+
+  auto truncated = encoded.value();
+  truncated.resize(truncated.size() - 5);
+  expect(!breakwater::decode_journal(truncated), "strict decode rejects torn final record");
+  breakwater::JournalLimits recovery;
+  recovery.allow_truncated_tail = true;
+  const auto recovered = breakwater::decode_journal(truncated, recovery);
+  expect(recovered.has_value(), "recovery mode accepts torn final record");
+  expect(recovered && recovered.value().recovered_truncated_tail,
+         "recovery reports discarded tail");
+  expect(recovered && recovered.value().events.size() == 2,
+         "recovery retains only complete records before torn tail");
+  expect(recovered && recovered.value().discarded_tail_bytes > 0,
+         "recovery reports discarded byte count");
+}
 }  // namespace
 
 int main() {
@@ -944,6 +969,7 @@ int main() {
   test_incident_replay_keeps_valve_attribute_storage_alive();
   test_incident_replay_sessions_are_atomic_and_owned();
   test_journal_round_trip_append_and_replay();
+  test_journal_detects_corruption_and_recovers_only_torn_tail();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
