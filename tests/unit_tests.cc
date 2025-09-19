@@ -941,6 +941,29 @@ void test_journal_detects_corruption_and_recovers_only_torn_tail() {
   expect(recovered && recovered.value().discarded_tail_bytes > 0,
          "recovery reports discarded byte count");
 }
+
+void test_journal_limits_and_append_conflicts() {
+  const auto events = short_incident_stream();
+  const auto encoded = breakwater::encode_journal(events);
+  if (!encoded) std::abort();
+  breakwater::JournalLimits tiny;
+  tiny.maximum_journal_bytes = 16;
+  expect(!breakwater::decode_journal(encoded.value(), tiny),
+         "journal total byte limit is enforced");
+  tiny.maximum_journal_bytes = 1024 * 1024;
+  tiny.maximum_record_bytes = 8;
+  expect(!breakwater::decode_journal(encoded.value(), tiny),
+         "journal record byte limit is enforced");
+
+  auto one = breakwater::encode_journal({events.front()});
+  if (!one) std::abort();
+  expect(!breakwater::append_journal_event(one.value(), events.front()),
+         "append rejects repeated event sequence");
+  auto other = events[1];
+  other.incident_id = breakwater::IncidentId::parse("different-incident").value();
+  expect(!breakwater::append_journal_event(one.value(), other),
+         "append rejects another incident id");
+}
 }  // namespace
 
 int main() {
@@ -970,6 +993,7 @@ int main() {
   test_incident_replay_sessions_are_atomic_and_owned();
   test_journal_round_trip_append_and_replay();
   test_journal_detects_corruption_and_recovers_only_torn_tail();
+  test_journal_limits_and_append_conflicts();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
