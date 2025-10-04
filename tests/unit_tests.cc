@@ -8,6 +8,7 @@
 #include "breakwater/advisory.h"
 #include "breakwater/incident.h"
 #include "breakwater/journal.h"
+#include "breakwater/repair.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -963,6 +964,23 @@ void test_journal_limits_and_append_conflicts() {
   other.incident_id = breakwater::IncidentId::parse("different-incident").value();
   expect(!breakwater::append_journal_event(one.value(), other),
          "append rejects another incident id");
+}
+
+breakwater::BreakAssessment break_assessment_fixture(const breakwater::Pipe& pipe) {
+  breakwater::BreakAssessment assessment;
+  assessment.pipe_id = pipe.id;
+  assessment.failure_mode = breakwater::FailureMode::circumferential_crack;
+  assessment.surface = breakwater::SurfaceKind::roadway;
+  assessment.defect_length_mm = 120.0;
+  assessment.leak_rate_lps = 35.0;
+  assessment.burial_depth_metres = 1.5;
+  assessment.groundwater_depth_metres = 2.5;
+  assessment.traffic_lanes_affected = 1.0;
+  assessment.nearby_utilities = true;
+  assessment.shoring_required = true;
+  assessment.assessed_at = breakwater::Timestamp::parse("2026-06-27T09:00:00Z").value();
+  assessment.assessed_by = "repair-supervisor";
+  return assessment;
 }
 }  // namespace
 
