@@ -982,6 +982,29 @@ breakwater::BreakAssessment break_assessment_fixture(const breakwater::Pipe& pip
   assessment.assessed_by = "repair-supervisor";
   return assessment;
 }
+
+void test_repair_planner_ranks_feasible_alternatives() {
+  const auto network = breakwater::parse_asset_network(network_fixture());
+  if (!network) std::abort();
+  const auto pipe_id = breakwater::PipeId::parse("main-2").value();
+  const auto& pipe = network.value().pipes().at(pipe_id);
+  const breakwater::RepairPlanner planner;
+  const auto plan = planner.plan(
+      pipe, break_assessment_fixture(pipe),
+      breakwater::Timestamp::parse("2026-06-27T09:10:00Z").value());
+  expect(plan.has_value(), "repair plan is generated from field assessment");
+  if (!plan) return;
+  expect(plan.value().alternatives.size() == 3, "repair plan compares three methods");
+  expect(plan.value().recommended_index.has_value(), "repair plan recommends feasible method");
+  const auto& recommendation =
+      plan.value().alternatives.at(plan.value().recommended_index.value());
+  expect(recommendation.feasible, "recommended repair is feasible");
+  expect(!recommendation.parts.empty(), "recommended repair declares material requests");
+  expect(recommendation.required_permits.contains(breakwater::PermitKind::road_opening),
+         "roadway repair requires opening permit");
+  expect(recommendation.required_equipment.contains("trench-shoring"),
+         "deep shored excavation declares equipment");
+}
 }  // namespace
 
 int main() {
@@ -1012,6 +1035,7 @@ int main() {
   test_journal_round_trip_append_and_replay();
   test_journal_detects_corruption_and_recovers_only_torn_tail();
   test_journal_limits_and_append_conflicts();
+  test_repair_planner_ranks_feasible_alternatives();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
