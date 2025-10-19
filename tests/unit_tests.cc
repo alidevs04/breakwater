@@ -1005,6 +1005,62 @@ void test_repair_planner_ranks_feasible_alternatives() {
   expect(recommendation.required_equipment.contains("trench-shoring"),
          "deep shored excavation declares equipment");
 }
+
+void test_repair_constraints_and_readiness() {
+  const auto network = breakwater::parse_asset_network(network_fixture());
+  if (!network) std::abort();
+  const auto& pipe = network.value().pipes().at(breakwater::PipeId::parse("main-2").value());
+  auto assessment = break_assessment_fixture(pipe);
+  assessment.failure_mode = breakwater::FailureMode::complete_rupture;
+  assessment.asbestos_cement_suspected = true;
+  const breakwater::RepairPlanner planner;
+  const auto constrained = planner.plan(
+      pipe, assessment, breakwater::Timestamp::parse("2026-06-27T09:10:00Z").value());
+  expect(constrained.has_value(), "constrained assessment still produces auditable alternatives");
+  expect(constrained && !constrained.value().recommended_index.has_value(),
+         "all-blocked alternatives have no recommendation");
+
+  assessment = break_assessment_fixture(pipe);
+  const auto normal = planner.plan(
+      pipe, assessment, breakwater::Timestamp::parse("2026-06-27T09:10:00Z").value());
+  if (!normal || !normal.value().recommended_index) std::abort();
+  const auto& repair = normal.value().alternatives.at(normal.value().recommended_index.value());
+  const auto incident = breakwater::IncidentId::parse("repair-incident").value();
+  const auto start = breakwater::Timestamp::parse("2026-06-27T10:00:00Z").value();
+  const auto until = breakwater::Timestamp::parse("2026-06-28T10:00:00Z").value();
+  breakwater::PermitRegistry permits;
+  for (const breakwater::PermitKind kind : repair.required_permits) {
+    breakwater::Permit permit;
+    permit.id = "permit-" + breakwater::permit_kind_name(kind);
+    permit.kind = kind;
+    permit.authority = "regional-authority";
+    permit.valid_from = start.add_seconds(-3600);
+    permit.valid_until = until;
+    permit.incident_ids.insert(incident);
+    permit.reference = "AUTH-2026";
+    expect(permits.add(permit), "required permit registers");
+    expect(permits.transition(permit.id, breakwater::PermitState::approved,
+                              start.add_seconds(-1800), "permit-officer", "approved"),
+           "required permit is approved");
+  }
+  breakwater::ReadinessEvidence evidence;
+  const auto blocked = breakwater::assess_repair_readiness(
+      repair, permits, incident, start, evidence);
+  expect(blocked && !blocked.value().ready && !blocked.value().blockers.empty(),
+         "missing field prerequisites block repair");
+  evidence.isolation_confirmed = true;
+  evidence.utility_locates_complete = true;
+  evidence.traffic_plan_approved = true;
+  evidence.shoring_plan_approved = true;
+  evidence.material_reservation_active = true;
+  evidence.qualified_crew_assigned = true;
+  evidence.evidence_ids.insert("readiness-checklist");
+  const auto ready = breakwater::assess_repair_readiness(
+      repair, permits, incident, start, evidence);
+  expect(ready && ready.value().ready, "complete prerequisites make repair ready");
+  expect(ready && ready.value().accepted_permits.size() == repair.required_permits.size(),
+         "readiness records every accepted permit");
+}
 }  // namespace
 
 int main() {
@@ -1036,6 +1092,7 @@ int main() {
   test_journal_detects_corruption_and_recovers_only_torn_tail();
   test_journal_limits_and_append_conflicts();
   test_repair_planner_ranks_feasible_alternatives();
+  test_repair_constraints_and_readiness();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
