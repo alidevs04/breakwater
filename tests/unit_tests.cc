@@ -9,6 +9,7 @@
 #include "breakwater/incident.h"
 #include "breakwater/journal.h"
 #include "breakwater/repair.h"
+#include "breakwater/hash.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -1061,6 +1062,21 @@ void test_repair_constraints_and_readiness() {
   expect(ready && ready.value().accepted_permits.size() == repair.required_permits.size(),
          "readiness records every accepted permit");
 }
+
+void test_sha256_vectors_and_incremental_updates() {
+  expect(breakwater::hex_digest(breakwater::sha256("abc")) ==
+             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+         "SHA-256 matches standard abc vector");
+  breakwater::Sha256 incremental;
+  incremental.update("a");
+  incremental.update("bc");
+  expect(breakwater::hex_digest(incremental.finish()) ==
+             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+         "incremental SHA-256 matches one-shot digest");
+  expect(breakwater::hex_digest(breakwater::sha256("")) ==
+             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+         "SHA-256 matches empty input vector");
+}
 }  // namespace
 
 int main() {
@@ -1093,6 +1109,7 @@ int main() {
   test_journal_limits_and_append_conflicts();
   test_repair_planner_ranks_feasible_alternatives();
   test_repair_constraints_and_readiness();
+  test_sha256_vectors_and_incremental_updates();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
