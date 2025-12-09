@@ -10,6 +10,7 @@
 #include "breakwater/journal.h"
 #include "breakwater/repair.h"
 #include "breakwater/hash.h"
+#include "breakwater/compliance.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -1076,6 +1077,36 @@ void test_sha256_vectors_and_incremental_updates() {
   expect(breakwater::hex_digest(breakwater::sha256("")) ==
              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
          "SHA-256 matches empty input vector");
+}
+
+breakwater::IncidentCase restored_incident_fixture() {
+  const auto id = breakwater::IncidentId::parse("compliance-incident").value();
+  const auto pipe = breakwater::PipeId::parse("main-2").value();
+  const auto valve = breakwater::ValveId::parse("valve-1").value();
+  const auto base = breakwater::Timestamp::parse("2026-06-27T09:00:00Z").value();
+  auto incident = breakwater::IncidentCase::report(
+      id, pipe, breakwater::IncidentSeverity::major, base, "dispatcher", "CALL-COMP-1",
+      "distribution main failure");
+  if (!incident) std::abort();
+  auto& value = incident.value();
+  auto at = [&](std::int64_t minutes) { return base.add_seconds(minutes * 60); };
+  if (!value.field_verify(1, at(5), "field", "field-photo", "break confirmed") ||
+      !value.triage(2, at(10), "manager", breakwater::IncidentSeverity::major,
+                    "major outage") ||
+      !value.authorize_isolation(3, at(15), "manager", {valve}, "plan-1") ||
+      !value.record_valve_operation(4, at(20), "operator", valve, true, "valve-close") ||
+      !value.confirm_isolation(5, at(25), "field", "zero-pressure") ||
+      !value.start_repair(6, at(30), "repair", "work-1") ||
+      !value.complete_repair(7, at(90), "repair", "full circle clamp", "repair-photo") ||
+      !value.start_flushing(8, at(95), "quality", "flush-1") ||
+      !value.complete_flushing(9, at(150), "quality", "30000", "flush-log") ||
+      !value.record_sampling_clearance(10, at(240), "quality", "clearance-1") ||
+      !value.authorize_restoration(11, at(245), "manager", "restore-1") ||
+      !value.record_valve_operation(12, at(250), "operator", valve, false, "valve-open") ||
+      !value.restore_service(13, at(260), "field", "pressure-restored")) {
+    std::abort();
+  }
+  return std::move(value);
 }
 }  // namespace
 
