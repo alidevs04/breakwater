@@ -1108,6 +1108,42 @@ breakwater::IncidentCase restored_incident_fixture() {
   }
   return std::move(value);
 }
+
+void test_compliance_packet_build_and_verification() {
+  auto incident = restored_incident_fixture();
+  breakwater::ComplianceInputs inputs;
+  inputs.incident = &incident;
+  inputs.affected_population = 12500;
+  inputs.affected_facilities = 1;
+  const breakwater::ComplianceBuilder builder;
+  const auto generated = breakwater::Timestamp::parse("2026-06-27T14:00:00Z").value();
+  const auto packet = builder.build(inputs, generated, "compliance-manager");
+  expect(packet.has_value(), "restored incident produces compliance packet");
+  if (!packet) return;
+  expect(packet.value().metrics.event_count == incident.events().size(),
+         "packet metric counts event chronology");
+  expect(packet.value().metrics.minutes_to_verification == 5.0,
+         "packet computes verification response time");
+  expect(packet.value().metrics.minutes_to_isolation == 25.0,
+         "packet computes isolation response time");
+  expect(packet.value().metrics.repair_duration_minutes == 60.0,
+         "packet computes repair duration");
+  expect(packet.value().chronology.size() == incident.events().size(),
+         "packet includes complete chronology");
+  expect(!packet.value().evidence.empty(), "packet includes evidence manifest");
+  expect(packet.value().sha256.size() == 64, "packet contains SHA-256 digest");
+  expect(breakwater::verify_compliance_packet(packet.value()),
+         "fresh compliance packet verifies");
+
+  auto tampered = packet.value();
+  tampered.metrics.event_count += 1;
+  expect(!breakwater::verify_compliance_packet(tampered),
+         "field mutation invalidates canonical packet");
+  tampered = packet.value();
+  tampered.sha256[0] = tampered.sha256[0] == '0' ? '1' : '0';
+  expect(!breakwater::verify_compliance_packet(tampered),
+         "digest mutation is detected");
+}
 }  // namespace
 
 int main() {
@@ -1141,6 +1177,7 @@ int main() {
   test_repair_planner_ranks_feasible_alternatives();
   test_repair_constraints_and_readiness();
   test_sha256_vectors_and_incremental_updates();
+  test_compliance_packet_build_and_verification();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
