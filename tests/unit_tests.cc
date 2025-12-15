@@ -1144,6 +1144,22 @@ void test_compliance_packet_build_and_verification() {
   expect(!breakwater::verify_compliance_packet(tampered),
          "digest mutation is detected");
 }
+
+void test_compliance_policy_requires_expected_state() {
+  auto incident = restored_incident_fixture();
+  breakwater::ComplianceInputs inputs;
+  inputs.incident = &incident;
+  breakwater::CompliancePolicy policy;
+  policy.require_closed_incident = true;
+  const breakwater::ComplianceBuilder strict(policy);
+  const auto generated = breakwater::Timestamp::parse("2026-06-27T14:00:00Z").value();
+  expect(!strict.build(inputs, generated, "compliance-manager"),
+         "strict packet policy rejects merely restored incident");
+  expect(incident.close(14, generated.add_seconds(-60), "compliance-manager", "packet-ref"),
+         "fixture incident closes");
+  expect(strict.build(inputs, generated, "compliance-manager"),
+         "strict packet policy accepts closed incident");
+}
 }  // namespace
 
 int main() {
@@ -1178,6 +1194,7 @@ int main() {
   test_repair_constraints_and_readiness();
   test_sha256_vectors_and_incremental_updates();
   test_compliance_packet_build_and_verification();
+  test_compliance_policy_requires_expected_state();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
