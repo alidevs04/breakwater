@@ -11,6 +11,7 @@
 #include "breakwater/repair.h"
 #include "breakwater/hash.h"
 #include "breakwater/compliance.h"
+#include "breakwater/storage.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -1160,6 +1161,45 @@ void test_compliance_policy_requires_expected_state() {
   expect(strict.build(inputs, generated, "compliance-manager"),
          "strict packet policy accepts closed incident");
 }
+
+void test_file_storage_and_incident_repository() {
+  const std::filesystem::path root = "build/test-storage-repository";
+  std::error_code cleanup_error;
+  std::filesystem::remove_all(root, cleanup_error);
+  breakwater::StoragePolicy policy;
+  policy.fsync_files = false;
+  const breakwater::IncidentFileRepository repository(root, policy);
+  const auto id = breakwater::IncidentId::parse("stored-incident").value();
+  const auto pipe = breakwater::PipeId::parse("main-2").value();
+  const auto base = breakwater::Timestamp::parse("2026-06-27T09:00:00Z").value();
+  auto incident = breakwater::IncidentCase::report(
+      id, pipe, breakwater::IncidentSeverity::moderate, base, "dispatcher", "CALL-STORAGE",
+      "stored main break");
+  if (!incident) std::abort();
+  expect(repository.create(incident.value()), "incident repository creates journal atomically");
+  expect(!repository.create(incident.value()), "incident repository rejects duplicate create");
+  auto loaded = repository.load(id);
+  expect(loaded && loaded.value().snapshot().version == 1,
+         "created incident loads at expected version");
+  static_cast<void>(incident.value().take_uncommitted_events());
+  expect(incident.value().field_verify(1, base.add_seconds(60), "field", "evidence-store",
+                                       "break confirmed"),
+         "stored fixture receives next event");
+  const auto pending = incident.value().take_uncommitted_events();
+  expect(repository.append(id, 1, pending), "contiguous event batch appends atomically");
+  expect(!repository.append(id, 1, pending), "stale repository version is rejected");
+  loaded = repository.load(id);
+  expect(loaded && loaded.value().snapshot().state == breakwater::IncidentState::verified,
+         "appended journal replays updated state");
+  const auto listed = repository.list();
+  expect(listed && listed.value().size() == 1 && listed.value().front() == id,
+         "repository lists stored incident ids");
+  const auto export_path = root / "exports" / "incident.bwj";
+  expect(repository.export_journal(id, export_path), "repository exports verified journal");
+  expect(breakwater::read_binary_file(export_path, 1024 * 1024),
+         "exported journal is readable");
+  std::filesystem::remove_all(root, cleanup_error);
+}
 }  // namespace
 
 int main() {
@@ -1195,6 +1235,7 @@ int main() {
   test_sha256_vectors_and_incremental_updates();
   test_compliance_packet_build_and_verification();
   test_compliance_policy_requires_expected_state();
+  test_file_storage_and_incident_repository();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
