@@ -1200,6 +1200,31 @@ void test_file_storage_and_incident_repository() {
          "exported journal is readable");
   std::filesystem::remove_all(root, cleanup_error);
 }
+
+void test_bounded_file_helpers() {
+  const std::filesystem::path root = "build/test-storage-files";
+  std::error_code cleanup_error;
+  std::filesystem::remove_all(root, cleanup_error);
+  const auto path = root / "nested" / "record.txt";
+  expect(breakwater::atomic_write_text(path, "first", true, false),
+         "atomic text write creates parent directory");
+  const auto first = breakwater::read_text_file(path, 100);
+  expect(first && first.value() == "first", "text helper reads complete content");
+  expect(breakwater::atomic_write_text(path, "replacement", true, false),
+         "atomic text write replaces destination");
+  const auto replacement = breakwater::read_text_file(path, 100);
+  expect(replacement && replacement.value() == "replacement",
+         "replacement content is visible");
+  expect(!breakwater::read_binary_file(path, 2), "binary read enforces file size limit");
+  const std::array<std::uint8_t, 3> with_nul{'a', 0, 'b'};
+  expect(breakwater::atomic_write_file(root / "nul.txt", with_nul, true, false),
+         "binary helper writes NUL fixture");
+  expect(!breakwater::read_text_file(root / "nul.txt", 100),
+         "text helper rejects embedded NUL");
+  expect(!breakwater::read_binary_file(root / "missing", 100),
+         "read helper reports missing file");
+  std::filesystem::remove_all(root, cleanup_error);
+}
 }  // namespace
 
 int main() {
@@ -1236,6 +1261,7 @@ int main() {
   test_compliance_packet_build_and_verification();
   test_compliance_policy_requires_expected_state();
   test_file_storage_and_incident_repository();
+  test_bounded_file_helpers();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
