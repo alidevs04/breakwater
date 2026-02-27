@@ -12,6 +12,7 @@
 #include "breakwater/hash.h"
 #include "breakwater/compliance.h"
 #include "breakwater/storage.h"
+#include "breakwater/cli.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -1224,6 +1225,15 @@ void test_bounded_file_helpers() {
   expect(!breakwater::read_binary_file(root / "missing", 100),
          "read helper reports missing file");
   std::filesystem::remove_all(root, cleanup_error);
+}
+
+int invoke_cli(
+    const std::vector<std::string>& arguments, std::ostringstream& output,
+    std::ostringstream& error) {
+  std::vector<const char*> argv;
+  argv.reserve(arguments.size());
+  for (const std::string& argument : arguments) argv.push_back(argument.c_str());
+  return breakwater::run_cli(static_cast<int>(argv.size()), argv.data(), output, error);
 }
 }  // namespace
 
