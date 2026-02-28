@@ -1235,6 +1235,38 @@ int invoke_cli(
   for (const std::string& argument : arguments) argv.push_back(argument.c_str());
   return breakwater::run_cli(static_cast<int>(argv.size()), argv.data(), output, error);
 }
+
+void test_cli_asset_planning_and_hydraulic_commands() {
+  const std::filesystem::path root = "build/test-cli-assets";
+  std::error_code cleanup_error;
+  std::filesystem::remove_all(root, cleanup_error);
+  const auto asset_path = root / "district.assets";
+  expect(breakwater::atomic_write_text(asset_path, network_fixture(), true, false),
+         "CLI asset fixture writes");
+  std::ostringstream output;
+  std::ostringstream error;
+  expect(invoke_cli({"breakwater", "validate-assets", asset_path.string()}, output, error) == 0,
+         "validate-assets command succeeds");
+  expect(output.str().find("valid=true") != std::string::npos &&
+             output.str().find("pipes=2") != std::string::npos,
+         "validate-assets reports network counts");
+  output.str("");
+  error.str("");
+  expect(invoke_cli({"breakwater", "plan-isolation", asset_path.string(), "main-2",
+                     "2027-06-27T09:00:00Z"}, output, error) == 0,
+         "plan-isolation command succeeds");
+  expect(output.str().find("plans=") != std::string::npos &&
+             output.str().find("valve-1") != std::string::npos,
+         "plan-isolation prints ranked closure details");
+  output.str("");
+  error.str("");
+  expect(invoke_cli({"breakwater", "screen-hydraulics", asset_path.string(), "main-1"},
+                    output, error) == 0,
+         "screen-hydraulics command succeeds");
+  expect(output.str().find("unsupplied_demand_lps=20.75") != std::string::npos,
+         "hydraulic command reports outage demand");
+  std::filesystem::remove_all(root, cleanup_error);
+}
 }  // namespace
 
 int main() {
@@ -1272,6 +1304,7 @@ int main() {
   test_compliance_policy_requires_expected_state();
   test_file_storage_and_incident_repository();
   test_bounded_file_helpers();
+  test_cli_asset_planning_and_hydraulic_commands();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
