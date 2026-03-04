@@ -1267,6 +1267,37 @@ void test_cli_asset_planning_and_hydraulic_commands() {
          "hydraulic command reports outage demand");
   std::filesystem::remove_all(root, cleanup_error);
 }
+
+void test_cli_journal_hash_and_usage_commands() {
+  const std::filesystem::path root = "build/test-cli-journal";
+  std::error_code cleanup_error;
+  std::filesystem::remove_all(root, cleanup_error);
+  const auto journal = breakwater::encode_journal(short_incident_stream());
+  if (!journal) std::abort();
+  const auto path = root / "incident.bwj";
+  expect(breakwater::atomic_write_file(path, journal.value(), true, false),
+         "CLI journal fixture writes");
+  std::ostringstream output;
+  std::ostringstream error;
+  expect(invoke_cli({"breakwater", "journal-inspect", path.string()}, output, error) == 0,
+         "journal-inspect command succeeds");
+  expect(output.str().find("events=3") != std::string::npos &&
+             output.str().find("state=triaged") != std::string::npos,
+         "journal-inspect reports replayed state");
+  output.str("");
+  error.str("");
+  expect(invoke_cli({"breakwater", "hash", path.string()}, output, error) == 0,
+         "hash command succeeds");
+  expect(output.str().size() > 64 && output.str().find(path.string()) != std::string::npos,
+         "hash command prints digest and path");
+  output.str("");
+  error.str("");
+  expect(invoke_cli({"breakwater", "unknown"}, output, error) == 2,
+         "unknown command returns usage exit code");
+  expect(error.str().find("usage:") != std::string::npos,
+         "unknown command prints usage to error stream");
+  std::filesystem::remove_all(root, cleanup_error);
+}
 }  // namespace
 
 int main() {
@@ -1305,6 +1336,7 @@ int main() {
   test_file_storage_and_incident_repository();
   test_bounded_file_helpers();
   test_cli_asset_planning_and_hydraulic_commands();
+  test_cli_journal_hash_and_usage_commands();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
