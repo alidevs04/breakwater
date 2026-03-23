@@ -13,6 +13,7 @@
 #include "breakwater/compliance.h"
 #include "breakwater/storage.h"
 #include "breakwater/cli.h"
+#include "breakwater/customers.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -1297,6 +1298,23 @@ void test_cli_journal_hash_and_usage_commands() {
   expect(error.str().find("usage:") != std::string::npos,
          "unknown command prints usage to error stream");
   std::filesystem::remove_all(root, cleanup_error);
+}
+
+breakwater::CustomerAccount customer_fixture(
+    std::string id, breakwater::CustomerClass customer_class,
+    const breakwater::NodeId& node, bool vulnerable = false) {
+  breakwater::CustomerAccount customer;
+  customer.id = std::move(id);
+  customer.name = "Account " + customer.id;
+  customer.customer_class = customer_class;
+  customer.service_node = node;
+  customer.occupants = customer_class == breakwater::CustomerClass::hospital ? 250 : 4;
+  customer.medically_vulnerable = vulnerable;
+  customer.contacts.push_back(breakwater::ContactEndpoint{
+      "sms-1", breakwater::ContactChannel::sms, "+15550100", "en", true, true, 1});
+  customer.contacts.push_back(breakwater::ContactEndpoint{
+      "email-1", breakwater::ContactChannel::email, "ops@example.invalid", "ur", true, true, 2});
+  return customer;
 }
 }  // namespace
 
