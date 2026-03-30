@@ -1316,6 +1316,40 @@ breakwater::CustomerAccount customer_fixture(
       "email-1", breakwater::ContactChannel::email, "ops@example.invalid", "ur", true, true, 2});
   return customer;
 }
+
+void test_customer_impact_prioritization() {
+  const auto affected = breakwater::NodeId::parse("junction-a").value();
+  const auto unaffected = breakwater::NodeId::parse("source-a").value();
+  breakwater::CustomerRegistry registry;
+  expect(registry.add(customer_fixture("hospital", breakwater::CustomerClass::hospital,
+                                       affected)),
+         "hospital customer registers");
+  expect(registry.add(customer_fixture("resident", breakwater::CustomerClass::residential,
+                                       affected, true)),
+         "vulnerable resident registers");
+  expect(registry.add(customer_fixture("outside", breakwater::CustomerClass::commercial,
+                                       unaffected)),
+         "unaffected customer registers");
+  breakwater::AdvisoryBoundary boundary;
+  boundary.nodes.insert(affected);
+  boundary.zones.insert(breakwater::ZoneId::parse("central").value());
+  boundary.estimated_population = 254;
+  boundary.interrupted_demand = breakwater::DemandLitresPerSecond(10.0);
+  const auto impact = registry.assess(boundary);
+  expect(impact.has_value(), "customer impact assessment succeeds");
+  expect(impact && impact.value().affected_accounts == 2,
+         "impact includes only boundary service nodes");
+  expect(impact && impact.value().estimated_people == 254,
+         "impact aggregates account occupants");
+  expect(impact && impact.value().customers.front().customer_id == "hospital",
+         "hospital is ranked before residential account");
+  expect(impact && impact.value().customers.front().priority ==
+                       breakwater::ImpactPriority::critical,
+         "hospital receives critical priority");
+  expect(!registry.add(customer_fixture("hospital", breakwater::CustomerClass::hospital,
+                                        affected)),
+         "duplicate customer id is rejected");
+}
 }  // namespace
 
 int main() {
@@ -1355,6 +1389,7 @@ int main() {
   test_bounded_file_helpers();
   test_cli_asset_planning_and_hydraulic_commands();
   test_cli_journal_hash_and_usage_commands();
+  test_customer_impact_prioritization();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
