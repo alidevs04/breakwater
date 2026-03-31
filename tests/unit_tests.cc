@@ -1350,6 +1350,61 @@ void test_customer_impact_prioritization() {
                                         affected)),
          "duplicate customer id is rejected");
 }
+
+void test_notification_preparation_delivery_and_retry() {
+  const auto affected = breakwater::NodeId::parse("junction-a").value();
+  breakwater::CustomerRegistry registry;
+  expect(registry.add(customer_fixture("hospital", breakwater::CustomerClass::hospital,
+                                       affected)),
+         "notification customer registers");
+  breakwater::AdvisoryBoundary boundary;
+  boundary.nodes.insert(affected);
+  boundary.zones.insert(breakwater::ZoneId::parse("central").value());
+  boundary.estimated_population = 250;
+  boundary.interrupted_demand = breakwater::DemandLitresPerSecond(10.0);
+  const auto impact = registry.assess(boundary);
+  if (!impact) std::abort();
+
+  breakwater::AdvisoryService service;
+  auto advisory_result = advisory_fixture(service);
+  if (!advisory_result) std::abort();
+  auto advisory = std::move(advisory_result).value();
+  const auto queued = breakwater::Timestamp::parse("2026-06-27T09:10:00Z").value();
+  expect(service.add_notice(advisory, queued, "communications", "Boil water",
+                            "Boil water before consumption.",
+                            {breakwater::AudienceKind::all_customers}, "main break"),
+         "notification advisory notice is added");
+  expect(service.issue(advisory, queued.add_seconds(60), "authority", "authorized"),
+         "notification advisory is issued");
+  breakwater::NotificationLedger ledger;
+  const auto messages = ledger.prepare(
+      advisory, impact.value(), "Boil water advisory",
+      {{"en", "Boil water before drinking."}, {"ur", "Pani ubal kar istemal karein."}}, queued);
+  expect(messages.has_value(), "notification batch is prepared");
+  expect(messages && messages.value().size() == 2,
+         "one verified endpoint per channel is selected");
+  const auto duplicate = ledger.prepare(
+      advisory, impact.value(), "Boil water advisory",
+      {{"en", "Boil water before drinking."}}, queued);
+  expect(duplicate && duplicate.value().empty(), "same notice revision is deduplicated");
+  if (!messages || messages.value().empty()) return;
+  const auto& id = messages.value().front().id;
+  expect(ledger.record_attempt(id, queued.add_seconds(30), breakwater::DeliveryState::failed,
+                               "provider-1", "temporary carrier error"),
+         "failed delivery attempt is recorded");
+  expect(ledger.retryable(queued.add_seconds(60)).empty(),
+         "failed message is not retryable before delay");
+  expect(ledger.retryable(queued.add_seconds(16 * 60)).size() == 1,
+         "failed message becomes retryable after delay");
+  expect(ledger.record_attempt(id, queued.add_seconds(17 * 60), breakwater::DeliveryState::sent,
+                               "provider-2", "accepted"),
+         "retry can move message back to sent");
+  expect(ledger.acknowledge(id, queued.add_seconds(20 * 60), "hospital-operator"),
+         "sent critical message can be acknowledged");
+  expect(!ledger.record_attempt(id, queued.add_seconds(21 * 60),
+                                breakwater::DeliveryState::delivered, "provider-2", "late"),
+         "acknowledged message is terminal");
+}
 }  // namespace
 
 int main() {
@@ -1390,6 +1445,7 @@ int main() {
   test_cli_asset_planning_and_hydraulic_commands();
   test_cli_journal_hash_and_usage_commands();
   test_customer_impact_prioritization();
+  test_notification_preparation_delivery_and_retry();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
