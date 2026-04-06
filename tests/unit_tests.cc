@@ -14,6 +14,7 @@
 #include "breakwater/storage.h"
 #include "breakwater/cli.h"
 #include "breakwater/customers.h"
+#include "breakwater/telemetry.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -1405,6 +1406,54 @@ void test_notification_preparation_delivery_and_retry() {
                                 breakwater::DeliveryState::delivered, "provider-2", "late"),
          "acknowledged message is terminal");
 }
+
+void test_telemetry_statistics_and_pressure_loss() {
+  const auto node = breakwater::NodeId::parse("junction-a").value();
+  const auto calibrated = breakwater::Timestamp::parse("2026-01-01T00:00:00Z").value();
+  const auto expires = breakwater::Timestamp::parse("2027-01-01T00:00:00Z").value();
+  const auto base = breakwater::Timestamp::parse("2026-06-27T08:00:00Z").value();
+  breakwater::Sensor sensor;
+  sensor.id = "pressure-central-1";
+  sensor.kind = breakwater::SensorKind::pressure_kpa;
+  sensor.node_id = node;
+  sensor.minimum_value = 0.0;
+  sensor.maximum_value = 1000.0;
+  sensor.accuracy = 2.0;
+  sensor.expected_interval_seconds = 300;
+  sensor.calibrated_at = calibrated;
+  sensor.calibration_expires_at = expires;
+  breakwater::TelemetryStore store;
+  expect(store.register_sensor(sensor), "pressure sensor registers");
+  std::vector<breakwater::Observation> observations;
+  observations.push_back({sensor.id, base, 310.0, breakwater::ObservationQuality::good, 1});
+  observations.push_back({sensor.id, base.add_seconds(300), 305.0,
+                          breakwater::ObservationQuality::good, 2});
+  observations.push_back({sensor.id, base.add_seconds(600), 300.0,
+                          breakwater::ObservationQuality::good, 3});
+  observations.push_back({sensor.id, base.add_seconds(1200), 50.0,
+                          breakwater::ObservationQuality::good, 4});
+  observations.push_back({sensor.id, base.add_seconds(1500), 45.0,
+                          breakwater::ObservationQuality::good, 5});
+  observations.push_back({sensor.id, base.add_seconds(1800), 40.0,
+                          breakwater::ObservationQuality::good, 6});
+  expect(store.ingest_batch(observations, base.add_seconds(1900)),
+         "telemetry batch ingests atomically");
+  const auto statistics = store.statistics(sensor.id, base, base.add_seconds(1800));
+  expect(statistics && statistics.value().accepted_count == 6,
+         "statistics counts accepted observations");
+  expect(statistics && statistics.value().minimum == 40.0 &&
+                         statistics.value().maximum == 310.0,
+         "statistics retain observed extrema");
+  breakwater::PressureLossPolicy policy;
+  policy.persistence_seconds = 600;
+  const auto evidence = store.detect_pressure_loss(
+      {sensor.id}, base, base.add_seconds(600), base.add_seconds(1200),
+      base.add_seconds(1800), policy);
+  expect(evidence && evidence.value().confirmed,
+         "sustained pressure drop confirms loss evidence");
+  expect(evidence && evidence.value().confirming_sensors.size() == 1,
+         "pressure evidence names confirming sensor");
+}
 }  // namespace
 
 int main() {
@@ -1446,6 +1495,7 @@ int main() {
   test_cli_journal_hash_and_usage_commands();
   test_customer_impact_prioritization();
   test_notification_preparation_delivery_and_retry();
+  test_telemetry_statistics_and_pressure_loss();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
