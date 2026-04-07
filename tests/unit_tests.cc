@@ -1454,6 +1454,29 @@ void test_telemetry_statistics_and_pressure_loss() {
   expect(evidence && evidence.value().confirming_sensors.size() == 1,
          "pressure evidence names confirming sensor");
 }
+
+void test_telemetry_rejects_duplicates_and_bad_batches_atomically() {
+  const auto node = breakwater::NodeId::parse("junction-a").value();
+  const auto calibrated = breakwater::Timestamp::parse("2026-01-01T00:00:00Z").value();
+  const auto expires = breakwater::Timestamp::parse("2027-01-01T00:00:00Z").value();
+  const auto now = breakwater::Timestamp::parse("2026-06-27T08:00:00Z").value();
+  breakwater::Sensor sensor{
+      "pressure-2", breakwater::SensorKind::pressure_kpa, node, std::nullopt,
+      0.0, 1000.0, 2.0, 300, calibrated, expires, true};
+  breakwater::TelemetryStore store;
+  expect(store.register_sensor(sensor), "second pressure sensor registers");
+  const breakwater::Observation first{
+      sensor.id, now, 300.0, breakwater::ObservationQuality::good, 1};
+  expect(store.ingest(first, now), "first observation ingests");
+  expect(!store.ingest(first, now), "duplicate observation is rejected");
+  std::vector<breakwater::Observation> batch{
+      {sensor.id, now.add_seconds(300), 290.0, breakwater::ObservationQuality::good, 2},
+      {"missing-sensor", now.add_seconds(600), 280.0,
+       breakwater::ObservationQuality::good, 3}};
+  expect(!store.ingest_batch(batch, now.add_seconds(700)), "invalid telemetry batch fails");
+  expect(store.observations().at(sensor.id).size() == 1,
+         "failed telemetry batch leaves store unchanged");
+}
 }  // namespace
 
 int main() {
@@ -1496,6 +1519,7 @@ int main() {
   test_customer_impact_prioritization();
   test_notification_preparation_delivery_and_retry();
   test_telemetry_statistics_and_pressure_loss();
+  test_telemetry_rejects_duplicates_and_bad_batches_atomically();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
