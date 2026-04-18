@@ -15,6 +15,7 @@
 #include "breakwater/cli.h"
 #include "breakwater/customers.h"
 #include "breakwater/telemetry.h"
+#include "breakwater/risk.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -1477,6 +1478,44 @@ void test_telemetry_rejects_duplicates_and_bad_batches_atomically() {
   expect(store.observations().at(sensor.id).size() == 1,
          "failed telemetry batch leaves store unchanged");
 }
+
+void test_incident_risk_assessment_escalates_health_and_hospital_impacts() {
+  const auto network = breakwater::parse_asset_network(network_fixture());
+  if (!network) std::abort();
+  const auto& pipe = network.value().pipes().at(breakwater::PipeId::parse("main-2").value());
+  auto assessment = break_assessment_fixture(pipe);
+  assessment.leak_rate_lps = 180.0;
+  assessment.active_contamination_path = true;
+  breakwater::HydraulicScreen hydraulic;
+  hydraulic.unsupplied_demand = breakwater::DemandLitresPerSecond(400.0);
+  breakwater::ImpactSummary impact;
+  impact.estimated_people = 80000;
+  impact.critical_accounts = 5;
+  breakwater::RiskInputs inputs;
+  inputs.pipe = &pipe;
+  inputs.break_assessment = &assessment;
+  inputs.hydraulic = &hydraulic;
+  inputs.customer_impact = &impact;
+  inputs.critical_facilities = 3;
+  inputs.traffic_lanes_closed = 2;
+  inputs.hospital_supply_at_risk = true;
+  inputs.contamination_path_confirmed = true;
+  inputs.flooding_structures = true;
+  inputs.erosion_or_sinkhole = true;
+  inputs.mutual_aid_available = true;
+  inputs.current_storage_hours = 2.0;
+  const breakwater::IncidentRiskAssessor assessor;
+  const auto risk = assessor.assess(inputs);
+  expect(risk.has_value(), "complete risk inputs are assessed");
+  expect(risk && risk.value().tier == breakwater::ResponseTier::major_incident,
+         "combined health and hospital impact reaches major incident tier");
+  expect(risk && risk.value().factors.size() == 10,
+         "risk assessment exposes every weighted factor");
+  expect(risk && risk.value().mutual_aid_recommended,
+         "major incident recommends available mutual aid");
+  expect(risk && !risk.value().required_controls.empty(),
+         "risk assessment derives operational controls");
+}
 }  // namespace
 
 int main() {
@@ -1520,6 +1559,7 @@ int main() {
   test_notification_preparation_delivery_and_retry();
   test_telemetry_statistics_and_pressure_loss();
   test_telemetry_rejects_duplicates_and_bad_batches_atomically();
+  test_incident_risk_assessment_escalates_health_and_hospital_impacts();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
