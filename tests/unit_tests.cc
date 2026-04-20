@@ -1516,6 +1516,32 @@ void test_incident_risk_assessment_escalates_health_and_hospital_impacts() {
   expect(risk && !risk.value().required_controls.empty(),
          "risk assessment derives operational controls");
 }
+
+void test_incident_risk_validation_and_routine_tier() {
+  const auto network = breakwater::parse_asset_network(network_fixture());
+  if (!network) std::abort();
+  const auto& pipe = network.value().pipes().at(breakwater::PipeId::parse("main-2").value());
+  auto assessment = break_assessment_fixture(pipe);
+  assessment.leak_rate_lps = 1.0;
+  assessment.surface = breakwater::SurfaceKind::verge;
+  assessment.traffic_lanes_affected = 0.0;
+  assessment.active_contamination_path = false;
+  breakwater::RiskInputs inputs;
+  inputs.pipe = &pipe;
+  inputs.break_assessment = &assessment;
+  inputs.current_storage_hours = 24.0;
+  const breakwater::IncidentRiskAssessor assessor;
+  const auto risk = assessor.assess(inputs);
+  expect(risk && risk.value().tier == breakwater::ResponseTier::routine,
+         "small low-impact break remains routine tier");
+  inputs.pipe = nullptr;
+  expect(!assessor.assess(inputs), "missing pipe is rejected by risk assessor");
+  breakwater::RiskPolicy invalid_policy;
+  invalid_policy.maximum_population = 0.0;
+  const breakwater::IncidentRiskAssessor invalid(invalid_policy);
+  inputs.pipe = &pipe;
+  expect(!invalid.assess(inputs), "invalid risk policy is rejected");
+}
 }  // namespace
 
 int main() {
@@ -1560,6 +1586,7 @@ int main() {
   test_telemetry_statistics_and_pressure_loss();
   test_telemetry_rejects_duplicates_and_bad_batches_atomically();
   test_incident_risk_assessment_escalates_health_and_hospital_impacts();
+  test_incident_risk_validation_and_routine_tier();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
