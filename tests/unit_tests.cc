@@ -16,6 +16,7 @@
 #include "breakwater/customers.h"
 #include "breakwater/telemetry.h"
 #include "breakwater/risk.h"
+#include "breakwater/operations.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -1542,6 +1543,63 @@ void test_incident_risk_validation_and_routine_tier() {
   inputs.pipe = &pipe;
   expect(!invalid.assess(inputs), "invalid risk policy is rejected");
 }
+
+void test_operations_coordinator_builds_cross_domain_response() {
+  const auto network = breakwater::parse_asset_network(network_fixture());
+  if (!network) std::abort();
+  breakwater::CustomerRegistry customers;
+  const auto affected = breakwater::NodeId::parse("junction-a").value();
+  expect(customers.add(customer_fixture("hospital", breakwater::CustomerClass::hospital,
+                                        affected)),
+         "operations customer registers");
+  auto crew = crew_fixture("crew-response", 0.0);
+  crew.skills.insert(breakwater::CrewSkill::sampling);
+  crew.skills.insert(breakwater::CrewSkill::traffic_control);
+  crew.skills.insert(breakwater::CrewSkill::confined_space);
+  crew.skills.insert(breakwater::CrewSkill::disinfection);
+  crew.equipment.insert("sampling-kit");
+  crew.equipment.insert("traffic-control-kit");
+  crew.equipment.insert("dewatering-pump");
+  crew.equipment.insert("trench-shoring");
+  crew.equipment.insert("pipe-cutter");
+  breakwater::BreakReport report;
+  report.incident_id = breakwater::IncidentId::parse("ops-incident").value();
+  report.suspected_pipe = breakwater::PipeId::parse("main-2").value();
+  report.reported_at = breakwater::Timestamp::parse("2026-06-27T08:00:00Z").value();
+  report.reported_by = "dispatcher";
+  report.external_reference = "CALL-OPS-1";
+  report.reported_location = {150.0, 0.0};
+  report.suspected_failure = breakwater::FailureMode::circumferential_crack;
+  report.surface = breakwater::SurfaceKind::roadway;
+  report.estimated_leak_lps = 45.0;
+  report.defect_length_mm = 100.0;
+  report.burial_depth_metres = 1.5;
+  report.traffic_lanes_affected = 1.0;
+  report.contamination_path = true;
+  report.description = "water surfacing through eastbound lane";
+  breakwater::ResponsePlanningOptions options;
+  options.evaluated_at = report.reported_at.add_seconds(300);
+  options.mutual_aid_available = true;
+  options.zone_storage_hours = 8.0;
+  const breakwater::OperationsCoordinator coordinator;
+  const auto response = coordinator.plan_initial_response(
+      report, network.value(), customers, {crew}, options);
+  expect(response.has_value(), "operations coordinator produces response plan");
+  if (!response) return;
+  expect(!response.value().isolation_search.plans.empty(),
+         "response includes ranked isolation search");
+  expect(response.value().hydraulic.unsupplied_demand.value() > 0.0,
+         "response simulates selected isolation hydraulics");
+  expect(response.value().customer_impact.affected_accounts == 1,
+         "response assesses affected customer accounts");
+  expect(response.value().repair_plan.recommended_index.has_value(),
+         "response includes feasible repair recommendation");
+  expect(response.value().work_packages.size() == 4,
+         "response creates verification, isolation, repair, and sampling work");
+  expect(response.value().advisory_draft.has_value(),
+         "contamination path creates precautionary advisory draft");
+  expect(!response.value().risk.factors.empty(), "response includes transparent risk factors");
+}
 }  // namespace
 
 int main() {
@@ -1587,6 +1645,7 @@ int main() {
   test_telemetry_rejects_duplicates_and_bad_batches_atomically();
   test_incident_risk_assessment_escalates_health_and_hospital_impacts();
   test_incident_risk_validation_and_routine_tier();
+  test_operations_coordinator_builds_cross_domain_response();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
