@@ -1600,6 +1600,41 @@ void test_operations_coordinator_builds_cross_domain_response() {
          "contamination path creates precautionary advisory draft");
   expect(!response.value().risk.factors.empty(), "response includes transparent risk factors");
 }
+
+void test_operations_handover_restoration_and_review() {
+  const auto network = breakwater::parse_asset_network(network_fixture());
+  if (!network) std::abort();
+  auto incident = restored_incident_fixture();
+  breakwater::HydraulicAnalyzer analyzer;
+  const auto hydraulic = analyzer.screen(network.value(), {});
+  if (!hydraulic) std::abort();
+  const breakwater::OperationsCoordinator coordinator;
+  const auto readiness = coordinator.assess_restoration(
+      incident, network.value(), hydraulic.value(), nullptr, nullptr);
+  expect(readiness && readiness.value().ready,
+         "restored incident with normal hydraulics is restoration-ready");
+  const auto handover = coordinator.build_handover(
+      incident, nullptr, nullptr,
+      breakwater::Timestamp::parse("2026-06-27T14:00:00Z").value());
+  expect(handover.has_value(), "shift handover builds from incident state");
+  expect(handover && handover.value().summary.find("restored") != std::string::npos,
+         "handover summary names current incident state");
+
+  breakwater::ComplianceInputs inputs;
+  inputs.incident = &incident;
+  const breakwater::ComplianceBuilder builder;
+  const auto generated = breakwater::Timestamp::parse("2026-06-27T14:00:00Z").value();
+  const auto packet = builder.build(inputs, generated, "compliance-manager");
+  if (!packet) std::abort();
+  const auto review = coordinator.review(packet.value(), generated.add_seconds(3600));
+  expect(review.has_value(), "after-action review builds from verified packet");
+  expect(review && !review.value().strengths.empty(),
+         "after-action review recognizes timely response strengths");
+  auto tampered = packet.value();
+  tampered.sha256[0] = '0';
+  expect(!coordinator.review(tampered, generated.add_seconds(3600)),
+         "after-action review rejects tampered compliance packet");
+}
 }  // namespace
 
 int main() {
@@ -1646,6 +1681,7 @@ int main() {
   test_incident_risk_assessment_escalates_health_and_hospital_impacts();
   test_incident_risk_validation_and_routine_tier();
   test_operations_coordinator_builds_cross_domain_response();
+  test_operations_handover_restoration_and_review();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
