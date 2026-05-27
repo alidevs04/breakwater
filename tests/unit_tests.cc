@@ -17,6 +17,7 @@
 #include "breakwater/telemetry.h"
 #include "breakwater/risk.h"
 #include "breakwater/operations.h"
+#include "breakwater/restoration.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -1635,6 +1636,85 @@ void test_operations_handover_restoration_and_review() {
   expect(!coordinator.review(tampered, generated.add_seconds(3600)),
          "after-action review rejects tampered compliance packet");
 }
+
+void test_restoration_plan_and_execution_holds() {
+  const auto network = breakwater::parse_asset_network(network_fixture());
+  const auto target = breakwater::PipeId::parse("main-2");
+  const auto now = breakwater::Timestamp::parse("2026-06-27T14:00:00Z");
+  if (!network || !target || !now) std::abort();
+  const breakwater::IsolationPlanner isolation_planner;
+  const auto isolation = isolation_planner.plan(network.value(), target.value(), now.value());
+  if (!isolation) std::abort();
+  const breakwater::HydraulicAnalyzer hydraulic_analyzer;
+  const auto restored = hydraulic_analyzer.screen(network.value(), {});
+  if (!restored) std::abort();
+  const auto incident = breakwater::IncidentId::parse("restoration-incident").value();
+  const breakwater::RestorationPlanner planner;
+  const auto plan = planner.plan(
+      incident, network.value(), isolation.value().plans.front(), restored.value(), now.value());
+  expect(plan.has_value(), "restoration plan is generated");
+  if (!plan) return;
+  expect(plan.value().steps.front().kind == breakwater::RestorationStepKind::verify_repair,
+         "restoration begins with repair verification");
+  expect(plan.value().steps.back().kind == breakwater::RestorationStepKind::release_zone,
+         "restoration ends with zone release");
+  expect(!plan.value().pressure_monitor_nodes.empty(),
+         "restoration identifies pressure monitoring nodes");
+  expect(breakwater::render_restoration_plan(plan.value()).find(
+             "BREAKWATER-RESTORATION-PLAN|1") == 0,
+         "restoration plan renders stable format header");
+
+  const breakwater::RestorationExecutor executor;
+  auto progress = executor.begin(plan.value());
+  expect(progress.has_value(), "restoration execution begins");
+  if (!progress) return;
+  expect(executor.start_step(progress.value(), now.value(), "field-lead"),
+         "repair verification step starts");
+  expect(executor.complete_step(progress.value(), now.value(), "field-lead", "repair-check"),
+         "zero-duration verification step completes with evidence");
+  const auto valve_start = now.value().add_seconds(60);
+  expect(executor.start_step(progress.value(), valve_start, "valve-operator"),
+         "valve reopen step starts");
+  expect(!executor.complete_step(progress.value(), valve_start.add_seconds(30),
+                                 "valve-operator", "valve-open-photo"),
+         "valve step cannot complete before settle duration");
+  expect(executor.complete_step(progress.value(), valve_start.add_seconds(300),
+                                "valve-operator", "valve-open-photo"),
+         "valve step completes after settle duration");
+  const auto hold_start = valve_start.add_seconds(360);
+  expect(executor.start_step(progress.value(), hold_start, "field-lead"),
+         "pressure hold step starts");
+  breakwater::PressureCheck pressure;
+  pressure.observed_at = hold_start.add_seconds(900);
+  pressure.maximum_change_kpa_per_minute = 5.0;
+  pressure.evidence_id = "pressure-hold-log";
+  for (const auto& node : plan.value().pressure_monitor_nodes) {
+    pressure.pressures[node] = breakwater::PressureKpa(250.0);
+  }
+  expect(executor.complete_step(progress.value(), hold_start.add_seconds(900), "field-lead",
+                                "pressure-hold-log", pressure),
+         "stable pressure hold completes");
+  const auto inspect_start = hold_start.add_seconds(960);
+  expect(executor.start_step(progress.value(), inspect_start, "repair-lead"),
+         "leak inspection starts");
+  expect(executor.place_hold(progress.value(), inspect_start.add_seconds(10), "repair-lead",
+                             "seepage observed", "seepage-photo"),
+         "visible issue places restoration on hold");
+  expect(!executor.start_step(progress.value(), inspect_start.add_seconds(20), "repair-lead"),
+         "held restoration cannot advance");
+  expect(executor.release_hold(progress.value(), inspect_start.add_seconds(30), "duty-manager",
+                               "AUTH-HOLD-1"),
+         "authorized hold release resets current step");
+  expect(!progress.value().held &&
+             progress.value().records[progress.value().current_index].state ==
+                 breakwater::RestorationStepState::pending,
+         "released hold returns step to pending");
+  expect(breakwater::validate_restoration_progress(progress.value()),
+         "restoration progress invariants remain valid");
+  expect(breakwater::render_restoration_progress(progress.value()).find(
+             "revision|") != std::string::npos,
+         "restoration progress renders revision evidence");
+}
 }  // namespace
 
 int main() {
@@ -1682,6 +1762,7 @@ int main() {
   test_incident_risk_validation_and_routine_tier();
   test_operations_coordinator_builds_cross_domain_response();
   test_operations_handover_restoration_and_review();
+  test_restoration_plan_and_execution_holds();
   if (failures != 0) {
     std::cerr << failures << " test(s) failed\n";
     return EXIT_FAILURE;
